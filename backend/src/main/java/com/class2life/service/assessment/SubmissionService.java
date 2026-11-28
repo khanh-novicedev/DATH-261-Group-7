@@ -6,14 +6,18 @@ import com.class2life.dto.assessment.SubmissionResponse;
 import com.class2life.entity.assessment.Assignment;
 import com.class2life.entity.assessment.AssignmentType;
 import com.class2life.entity.assessment.Submission;
+import com.class2life.entity.user.User;
 import com.class2life.exception.ApiException;
 import com.class2life.exception.ErrorCode;
 import com.class2life.mapper.SubmissionMapper;
 import com.class2life.repository.assessment.AssignmentRepository;
 import com.class2life.repository.assessment.SubmissionRepository;
+import com.class2life.repository.user.UserRepository;
 import com.class2life.service.course.CourseService;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Sort;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -28,26 +32,28 @@ public class SubmissionService {
     private final SubmissionRepository submissionRepository;
     private final CourseService courseService;
     private final FileStorageService fileStorageService;
-    private final UserReferenceProvider userReferenceProvider;
+    private final UserRepository userRepository;
     private final SubmissionMapper submissionMapper;
 
     public SubmissionService(AssignmentRepository assignmentRepository,
                              SubmissionRepository submissionRepository,
                              CourseService courseService,
                              FileStorageService fileStorageService,
-                             UserReferenceProvider userReferenceProvider,
+                             UserRepository userRepository,
                              SubmissionMapper submissionMapper) {
         this.assignmentRepository = assignmentRepository;
         this.submissionRepository = submissionRepository;
         this.courseService = courseService;
         this.fileStorageService = fileStorageService;
-        this.userReferenceProvider = userReferenceProvider;
+        this.userRepository = userRepository;
         this.submissionMapper = submissionMapper;
     }
 
     // A learner may resubmit: every upload is a new row, and the instructor sees the latest one
+    // The learner is the logged-in user, never an id sent by the client
     @Transactional
-    public SubmissionResponse submitFile(UUID assignmentId, UUID userId, MultipartFile file) {
+    public SubmissionResponse submitFile(UUID assignmentId, MultipartFile file) {
+        User learner = currentUser();
         Assignment assignment = findFileAssignmentOrThrow(assignmentId);
 
         // TODO: the learner must be enrolled in the course of this lesson:
@@ -66,7 +72,7 @@ public class SubmissionService {
 
         Submission submission = new Submission();
         submission.setAssignment(assignment);
-        submission.setUser(userReferenceProvider.getReference(userId));
+        submission.setUser(learner);
         submission.setFileUrl(fileUrl);
         Submission savedSubmission = submissionRepository.save(submission);
 
@@ -75,7 +81,8 @@ public class SubmissionService {
 
     // Learner view: the whole submission history of one learner, newest first
     @Transactional(readOnly = true)
-    public PageResponse<SubmissionResponse> getMySubmissions(UUID assignmentId, UUID userId, int page, int size) {
+    public PageResponse<SubmissionResponse> getMySubmissions(UUID assignmentId, int page, int size) {
+        UUID userId = currentUser().getId();
         findFileAssignmentOrThrow(assignmentId);
 
         Page<Submission> submissions = submissionRepository.findByAssignmentIdAndUserId(
@@ -85,9 +92,10 @@ public class SubmissionService {
 
     // Instructor view: only the most recent submission of each learner
     @Transactional(readOnly = true)
-    public PageResponse<SubmissionResponse> getLatestSubmissions(UUID assignmentId, UUID instructorId, int page, int size) {
+    public PageResponse<SubmissionResponse> getLatestSubmissions(UUID assignmentId, int page, int size) {
+        User instructor = currentUser();
         Assignment assignment = findFileAssignmentOrThrow(assignmentId);
-        assertInstructorOwnsAssignment(assignment, instructorId);
+        assertInstructorOwnsAssignment(assignment, instructor.getId());
 
         Page<Submission> submissions = submissionRepository.findLatestByAssignmentId(
                 assignmentId, AssessmentPaging.of(page, size, Sort.by(Sort.Direction.DESC, "submittedAt")));
@@ -95,14 +103,15 @@ public class SubmissionService {
     }
 
     @Transactional
-    public SubmissionResponse gradeSubmission(UUID submissionId, UUID instructorId, GradeSubmissionRequest request) {
+    public SubmissionResponse gradeSubmission(UUID submissionId, GradeSubmissionRequest request) {
+        User instructor = currentUser();
         Submission submission = submissionRepository.findById(submissionId)
                 .orElseThrow(() -> new ApiException(ErrorCode.SUBMISSION_NOT_FOUND, "Submission not found"));
-        assertInstructorOwnsAssignment(submission.getAssignment(), instructorId);
+        assertInstructorOwnsAssignment(submission.getAssignment(), instructor.getId());
 
         submission.setScore(request.score());
         submission.setFeedback(request.feedback());
-        submission.setGradedBy(userReferenceProvider.getReference(instructorId));
+        submission.setGradedBy(instructor);
         submission.setGradedAt(LocalDateTime.now());
         Submission gradedSubmission = submissionRepository.save(submission);
 
@@ -112,6 +121,16 @@ public class SubmissionService {
         //         "Your submission for \"" + submission.getAssignment().getTitle() + "\" has been graded");
 
         return submissionMapper.toSubmissionResponse(gradedSubmission);
+    }
+
+    // Same pattern as AssignmentService: the token's name is the email of the logged-in user
+    private User currentUser() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || auth.getName() == null || "anonymousUser".equals(auth.getName())) {
+            throw new ApiException(ErrorCode.UNAUTHORIZED);
+        }
+        return userRepository.findByEmail(auth.getName())
+                .orElseThrow(() -> new ApiException(ErrorCode.USER_NOT_FOUND));
     }
 
     private Assignment findFileAssignmentOrThrow(UUID assignmentId) {
