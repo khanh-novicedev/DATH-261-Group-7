@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { reportContent, type ReportedEntityType } from '@shared/api'
+import { errorMessage, reportContent, type ReportedEntityType } from '@shared/api'
 import { Button } from './Button'
 import { Dialog } from './Dialog'
 import { Textarea } from './Input'
@@ -18,23 +18,31 @@ export function ReportDialog({ target, title = 'Report content', onClose }: { ta
   const [reason, setReason] = useState<ReportReason | null>(null)
   const [other, setOther] = useState('')
   const [sending, setSending] = useState(false)
+  const [error, setError] = useState<string | null>(null)
 
   const close = () => {
     setReason(null)
     setOther('')
+    setError(null)
     onClose()
   }
 
   async function send() {
     if (!target || !reason) return
     setSending(true)
-    await reportContent({
-      reportedEntityType: target.type,
-      reportedEntityId: target.id,
-      reason: reason === 'Other' ? other.trim() : reason,
-    })
-    setSending(false)
-    close()
+    setError(null)
+    try {
+      await reportContent({
+        entityType: target.type,
+        entityId: target.id,
+        reason: reason === 'Other' ? other.trim() : reason,
+      })
+      close()
+    } catch (err) {
+      setError(errorMessage(err))
+    } finally {
+      setSending(false)
+    }
   }
 
   return (
@@ -64,6 +72,7 @@ export function ReportDialog({ target, title = 'Report content', onClose }: { ta
         ))}
       </div>
       {reason === 'Other' && <Textarea placeholder="Describe the problem" value={other} onChange={(e) => setOther(e.target.value)} />}
+      {error && <p className="text-sm text-red-600">{error}</p>}
     </Dialog>
   )
 }

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { askQuestion, errorMessage, getLessonQna, type QnaThreadDto } from '@shared/api'
+import { askQuestion, errorMessage, getLessonQna, replyQuestion, type QnaThreadDto } from '@shared/api'
 import { useAsync } from '@shared/hooks'
 import { getLesson, saveLessonProgress } from '../api/lessonApi'
 
@@ -38,6 +38,18 @@ export function useLesson(courseId: string, lessonId: string) {
     }
   }
 
+  async function reply(qnaId: string, content: string) {
+    setAskError(null)
+    try {
+      const created = await replyQuestion(qnaId, content)
+      setThreads((ts) => ts.map((t) => (t.id === qnaId ? { ...t, replies: [...t.replies, created] } : t)))
+      return true
+    } catch (error) {
+      setAskError(errorMessage(error))
+      return false
+    }
+  }
+
   async function complete() {
     if (!lesson.data) return
     setCompleting(true)
@@ -60,6 +72,7 @@ export function useLesson(courseId: string, lessonId: string) {
     threads,
     qnaError: askError ?? (qna.error ? errorMessage(qna.error) : null),
     ask,
+    reply,
     completed,
     completing,
     completeError,

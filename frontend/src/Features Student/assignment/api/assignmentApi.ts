@@ -1,3 +1,4 @@
+import { apiClient, unwrap } from '@shared/api'
 import { mockResponse } from '@shared/utils'
 import type { FileAssignment, Submission } from '../types'
 
@@ -27,7 +28,19 @@ export function getMySubmission(id: string): Promise<Submission> {
   return mockResponse({ status: 'NOT_SUBMITTED' as const })
 }
 
-export function submitFile(id: string, file: File): Promise<Submission> {
-  void id
-  return mockResponse({ status: 'SUBMITTED' as const, fileName: file.name, submittedAt: new Date().toISOString() }, 400)
+interface SubmissionResponse {
+  fileUrl: string
+  submittedAt: string
+}
+
+export async function submitFile(assignmentId: string, userId: string, file: File): Promise<Submission> {
+  const form = new FormData()
+  form.append('file', file)
+  const created = await unwrap<SubmissionResponse>(
+    apiClient.post(`/assignments/${assignmentId}/submissions`, form, {
+      params: { userId },
+      headers: { 'Content-Type': 'multipart/form-data' },
+    }),
+  )
+  return { status: 'SUBMITTED', fileName: file.name, fileUrl: created.fileUrl, submittedAt: created.submittedAt }
 }

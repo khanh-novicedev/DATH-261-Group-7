@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react'
+import { errorMessage } from '@shared/api'
+import { useAuth } from '@shared/context'
 import { useAsync } from '@shared/hooks'
 import { getAssignment, getMySubmission, submitFile } from '../api/assignmentApi'
 import type { Submission } from '../types'
@@ -7,6 +9,7 @@ export const MAX_FILE_BYTES = 50 * 1024 * 1024
 export const ACCEPTED_TYPES = ['.mp4', '.pdf', '.docx']
 
 export function useSubmission(assignmentId: string) {
+  const { user } = useAuth()
   const assignment = useAsync(() => getAssignment(assignmentId), [assignmentId])
   const initial = useAsync(() => getMySubmission(assignmentId), [assignmentId])
   const [submission, setSubmission] = useState<Submission>({ status: 'NOT_SUBMITTED' })
@@ -30,11 +33,14 @@ export function useSubmission(assignmentId: string) {
   }
 
   async function submit() {
-    if (!file) return
+    if (!file || !user) return
     setSubmitting(true)
+    setError(null)
     try {
-      setSubmission(await submitFile(assignmentId, file))
+      setSubmission(await submitFile(assignmentId, user.id, file))
       setFile(null)
+    } catch (err) {
+      setError(errorMessage(err))
     } finally {
       setSubmitting(false)
     }

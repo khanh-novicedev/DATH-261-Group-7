@@ -14,11 +14,19 @@ interface QnaPanelProps {
   threads: QnaThreadDto[]
   error: string | null
   onAsk: (text: string) => Promise<boolean>
+  onReply: (qnaId: string, text: string) => Promise<boolean>
 }
 
-export function QnaPanel({ threads, error, onAsk }: QnaPanelProps) {
+export function QnaPanel({ threads, error, onAsk, onReply }: QnaPanelProps) {
   const [text, setText] = useState('')
   const [sending, setSending] = useState(false)
+  const [replyingTo, setReplyingTo] = useState<string | null>(null)
+  const [replyText, setReplyText] = useState('')
+
+  function openReply(qnaId: string | null) {
+    setReplyingTo(qnaId)
+    setReplyText('')
+  }
   const [reporting, setReporting] = useState<QnaPostDto | null>(null)
 
   return (
@@ -55,6 +63,29 @@ export function QnaPanel({ threads, error, onAsk }: QnaPanelProps) {
                 <p className="text-xs text-slate-600">{r.content}</p>
               </div>
             ))}
+            {replyingTo === t.id ? (
+              <form
+                className="flex items-center gap-2"
+                onSubmit={async (e) => {
+                  e.preventDefault()
+                  setSending(true)
+                  if (await onReply(t.id, replyText)) openReply(null)
+                  setSending(false)
+                }}
+              >
+                <Input autoFocus placeholder="Write a reply..." value={replyText} onChange={(e) => setReplyText(e.target.value)} />
+                <Button type="submit" size="sm" disabled={!replyText.trim() || sending}>
+                  Reply
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => openReply(null)}>
+                  Cancel
+                </Button>
+              </form>
+            ) : (
+              <button type="button" className="text-xs font-medium text-slate-500 hover:text-slate-900" onClick={() => openReply(t.id)}>
+                Reply
+              </button>
+            )}
           </div>
         ))}
       </div>

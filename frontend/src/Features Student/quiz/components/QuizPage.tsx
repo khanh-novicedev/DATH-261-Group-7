@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useParams } from 'react-router-dom'
-import { Badge, Breadcrumb, Button, Card, CardTitle, Dialog, PageHeading, RadioOption } from '@shared/components'
+import { Badge, Banner, Breadcrumb, Button, Card, CardTitle, Dialog, PageHeading, RadioOption } from '@shared/components'
 import { cn } from '@shared/utils'
 import { useQuizAttempt } from '../hooks/useQuizAttempt'
 import { QuestionNavigator } from './QuestionNavigator'
@@ -13,18 +13,14 @@ export function QuizPage() {
   const [confirmOpen, setConfirmOpen] = useState(false)
   const { quiz, question, index, total } = a
 
+  if (a.loadError) return <Banner tone="danger">{a.loadError}</Banner>
   if (a.loading || !quiz) return <p className="text-sm text-slate-500">Loading…</p>
 
   const trySubmit = () => (a.unanswered > 0 ? setConfirmOpen(true) : void a.submit())
 
   return (
     <div className="space-y-4">
-      <Breadcrumb
-        items={[
-          { label: quiz.courseTitle, to: `/student/courses/${quiz.courseId}` },
-          { label: `Lesson ${quiz.lessonSequence} · Lesson title` },
-        ]}
-      />
+      <Breadcrumb items={[{ label: 'My Courses', to: '/student/courses' }, { label: quiz.title }]} />
       <PageHeading
         title={quiz.title}
         subtitle={`${total} questions · One attempt · Auto-graded on submit`}
@@ -37,8 +33,9 @@ export function QuizPage() {
         }
       />
 
+      {a.submitError && <Banner tone="danger">{a.submitError}</Banner>}
       {a.phase === 'intro' && <QuizIntro quiz={quiz} onStart={a.start} />}
-      {a.phase === 'done' && a.attempt && <QuizResult quiz={quiz} attempt={a.attempt} />}
+      {a.phase === 'done' && a.attempt && <QuizResult attempt={a.attempt} />}
 
       {a.phase === 'running' && question && (
         <div className="flex gap-6">

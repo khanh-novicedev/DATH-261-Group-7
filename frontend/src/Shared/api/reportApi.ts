@@ -1,15 +1,20 @@
-import { mockResponse } from '@shared/utils'
-import type { UUID } from '@shared/types'
+import type { ReportStatus, UUID } from '@shared/types'
+import { apiClient, unwrap } from './client'
 
-export type ReportedEntityType = 'LESSON' | 'QNA' | 'FORUM_THREAD'
+export type ReportedEntityType = 'QNA' | 'COURSE'
 
 export interface ReportInput {
-  reportedEntityType: ReportedEntityType
-  reportedEntityId: UUID
+  entityType: ReportedEntityType
+  entityId: UUID
   reason: string
 }
 
-export function reportContent(input: ReportInput): Promise<{ ok: true }> {
-  void input
-  return mockResponse({ ok: true as const }, 300)
+export interface ReportResult {
+  id: UUID
+  status: ReportStatus
+  createdAt: string
+}
+
+export function reportContent(input: ReportInput): Promise<ReportResult> {
+  return unwrap(apiClient.post('/reports', input))
 }

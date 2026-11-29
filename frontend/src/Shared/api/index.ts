@@ -3,6 +3,7 @@ export { getLessonQna, askQuestion, replyQuestion } from "./qnaApi";
 export {
   reportContent,
   type ReportInput,
+  type ReportResult,
   type ReportedEntityType,
 } from "./reportApi";
 export {

@@ -1,37 +1,41 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useState } from 'react'
+import { errorMessage } from '@shared/api'
+import { useAuth } from '@shared/context'
 import { useAsync } from '@shared/hooks'
 import { getQuiz, submitQuiz } from '../api/quizApi'
 import type { QuizAnswers, QuizAttempt } from '../types'
 
 export function useQuizAttempt(assignmentId: string) {
-  const { data: quiz, loading } = useAsync(() => getQuiz(assignmentId), [assignmentId])
+  const { user } = useAuth()
+  const { data: quiz, loading, error: loadError } = useAsync(() => getQuiz(assignmentId), [assignmentId])
   const [started, setStarted] = useState(false)
   const [index, setIndex] = useState(0)
   const [answers, setAnswers] = useState<QuizAnswers>({})
   const [attempt, setAttempt] = useState<QuizAttempt | null>(null)
   const [submitting, setSubmitting] = useState(false)
+  const [submitError, setSubmitError] = useState<string | null>(null)
 
   const total = quiz?.questions.length ?? 0
 
-  useEffect(() => {
-    if (quiz?.attempt) setAttempt(quiz.attempt)
-  }, [quiz])
-
   const submit = useCallback(async () => {
-    if (!quiz || submitting) return
+    if (!quiz || !user || submitting) return
     setSubmitting(true)
+    setSubmitError(null)
     try {
-      setAttempt(await submitQuiz(assignmentId, answers, quiz.questions.length))
+      setAttempt(await submitQuiz(quiz, user.id, answers))
+    } catch (error) {
+      setSubmitError(errorMessage(error))
     } finally {
       setSubmitting(false)
     }
-  }, [assignmentId, answers, quiz, submitting])
+  }, [answers, quiz, user, submitting])
 
   const phase: 'intro' | 'running' | 'done' = attempt ? 'done' : started ? 'running' : 'intro'
 
   return {
     quiz,
     loading,
+    loadError: loadError ? errorMessage(loadError) : null,
     phase,
     start: () => setStarted(true),
     index,
@@ -43,6 +47,7 @@ export function useQuizAttempt(assignmentId: string) {
     choose: (questionId: string, optionId: string) => setAnswers((a) => ({ ...a, [questionId]: optionId })),
     submit,
     submitting,
+    submitError,
     attempt,
   }
 }

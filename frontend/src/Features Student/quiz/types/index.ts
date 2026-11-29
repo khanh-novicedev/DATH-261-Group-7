@@ -22,13 +22,8 @@ export interface QuizAttempt {
 export interface Quiz {
   id: UUID
   title: string
-  instructions: string
-  courseId: UUID
-  courseTitle: string
-  lessonSequence: number
-  passScore: number
+  deadline: string | null
   questions: QuizQuestion[]
-  attempt: QuizAttempt | null
 }
 
 export type QuizAnswers = Record<UUID, UUID>

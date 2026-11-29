@@ -1,41 +1,22 @@
-import { mockResponse } from '@shared/utils'
-import type { Quiz, QuizAnswers, QuizAttempt } from '../types'
+import { apiClient, unwrap } from '@shared/api'
+import type { Quiz, QuizAnswers, QuizAttempt, QuizQuestion } from '../types'
 
-const makeQuestions = (count: number) =>
-  Array.from({ length: count }, (_, i) => ({
-    id: `q-${i + 1}`,
-    content: 'Question content',
-    points: 1,
-    options: ['A', 'B', 'C', 'D'].map((letter) => ({ id: `q-${i + 1}-${letter}`, content: 'Answer' })),
-  }))
-
-const attempts = new Map<string, QuizAttempt>([
-  ['a-3', { totalScore: 8, maxScore: 10, passed: true, attemptedAt: new Date(Date.now() - 86_400_000).toISOString() }],
-])
-
-export function getQuiz(assignmentId: string): Promise<Quiz> {
-  const count = assignmentId === 'a-3' ? 10 : 15
-  return mockResponse({
-    id: assignmentId,
-    title: 'Quiz title',
-    instructions: 'Instructions',
-    courseId: 'c-1',
-    courseTitle: 'Course title',
-    lessonSequence: Number(assignmentId.replace(/\D/g, '')) || 8,
-    passScore: Math.ceil(count * 0.6),
-    questions: makeQuestions(count),
-    attempt: attempts.get(assignmentId) ?? null,
-  })
+interface QuizQuestionsResponse {
+  assignmentId: string
+  title: string
+  deadline: string | null
+  questions: QuizQuestion[]
 }
 
-export function submitQuiz(assignmentId: string, answers: QuizAnswers, total: number): Promise<QuizAttempt> {
-  const totalScore = Object.keys(answers).length
-  const attempt: QuizAttempt = {
-    totalScore,
-    maxScore: total,
-    passed: totalScore >= Math.ceil(total * 0.6),
-    attemptedAt: new Date().toISOString(),
+export async function getQuiz(assignmentId: string): Promise<Quiz> {
+  const data = await unwrap<QuizQuestionsResponse | QuizQuestion[]>(apiClient.get(`/assignments/${assignmentId}/questions`))
+  if (Array.isArray(data)) return { id: assignmentId, title: 'Quiz', deadline: null, questions: data }
+  return { id: data.assignmentId, title: data.title, deadline: data.deadline, questions: data.questions }
+}
+
+export function submitQuiz(quiz: Quiz, userId: string, answers: QuizAnswers): Promise<QuizAttempt> {
+  const body = {
+    answers: quiz.questions.map((q) => ({ questionId: q.id, selectedOptionIds: answers[q.id] ? [answers[q.id]] : [] })),
   }
-  attempts.set(assignmentId, attempt)
-  return mockResponse(attempt)
+  return unwrap(apiClient.post(`/assignments/${quiz.id}/attempts`, body, { params: { userId } }))
 }
