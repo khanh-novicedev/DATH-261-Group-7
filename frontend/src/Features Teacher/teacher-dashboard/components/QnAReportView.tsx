@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ReportDialog, type ReportTarget } from "@shared/components";
 import type {
   QnaItemKind,
   QnaItemStatus,
@@ -18,6 +19,9 @@ interface QnaReportViewProps {
 
 type KindFilter = "all" | QnaItemKind;
 type StatusFilter = "all" | QnaItemStatus;
+
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const formatDate = (value: string) =>
   new Date(value).toLocaleString([], {
@@ -41,6 +45,9 @@ export function QnaReportView({
   const [replyFile, setReplyFile] = useState<File | null>(null);
   const [replyError, setReplyError] = useState("");
   const [isSendingReply, setIsSendingReply] = useState(false);
+  const [reportingTarget, setReportingTarget] = useState<ReportTarget | null>(
+    null,
+  );
 
   const query = search.trim().toLowerCase();
 
@@ -100,6 +107,12 @@ export function QnaReportView({
     setReplyFile(null);
     setReplyError("");
   };
+
+  // Chỉ bật nút Report cho các câu hỏi Q&A thật từ backend (có UUID hợp lệ)
+  const canReportSelected =
+    Boolean(selectedItem) &&
+    selectedItem.kind === "question" &&
+    UUID_REGEX.test(selectedItem.id);
 
   return (
     <main className="td-main td-main--course td-qna-page">
@@ -354,20 +367,45 @@ export function QnaReportView({
                   </button>
                 </div>
 
-                <button
-                  type="button"
-                  className="td-btn td-btn--outline td-qna-resolve-button"
-                  onClick={() => onToggleStatus(selectedItem.id)}
-                >
-                  {selectedItem.status === "resolved"
-                    ? "Mark unresolved"
-                    : "Mark resolved"}
-                </button>
+                <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    className="td-btn td-btn--outline td-qna-resolve-button"
+                    onClick={() => onToggleStatus(selectedItem.id)}
+                  >
+                    {selectedItem.status === "resolved"
+                      ? "Mark unresolved"
+                      : "Mark resolved"}
+                  </button>
+
+                  {canReportSelected && (
+                    <button
+                      type="button"
+                      className="td-btn td-btn--danger"
+                      onClick={() =>
+                        setReportingTarget({
+                          type: "QNA",
+                          id: selectedItem.id,
+                          preview: selectedItem.content,
+                        })
+                      }
+                    >
+                      Report question
+                    </button>
+                  )}
+                </div>
               </form>
             </>
           )}
         </section>
       </div>
+
+      {/* API-36: POST /api/reports */}
+      <ReportDialog
+        title="Report Q&A post"
+        target={reportingTarget}
+        onClose={() => setReportingTarget(null)}
+      />
     </main>
   );
 }
