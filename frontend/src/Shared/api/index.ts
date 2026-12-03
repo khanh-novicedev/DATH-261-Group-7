@@ -19,6 +19,12 @@ export {
   type RegisterRole,
 } from "./authApi";
 export {
+  getMeApi,
+  updateMeApi,
+  type UserProfileDto,
+  type UpdateProfileRequest,
+} from "./userApi";
+export {
   createCourseApi,
   type CreateCoursePayload,
   type CreateCourseResponse,

@@ -29,6 +29,7 @@ const FRIENDLY_MESSAGES: Record<string, string> = {
   COURSE_NOT_PUBLISHED: 'This course is not published yet.',
   FORBIDDEN: 'You do not have permission to do this.',
   UNAUTHORIZED: 'Please log in to continue.',
+  TOKEN_EXPIRED: 'Your session has expired. Please log in again.',
   VALIDATION_ERROR: 'Some fields are invalid.',
   COURSE_NOT_FOUND: 'Course not found.',
   EMAIL_ALREADY_EXISTS: 'The provided email is already registered.',
