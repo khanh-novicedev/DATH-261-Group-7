@@ -140,27 +140,69 @@ export const useCourseManagement = () => {
     setSelectedCourse(course);
     if (!course) return;
 
+    setError(null);
     try {
       const detailed = await getCourse(course.id);
+      const mappedLessons = (detailed.lessons ?? [])
+        .slice()
+        .sort((a, b) => a.sequenceNumber - b.sequenceNumber)
+        .map((l) => ({
+          id: l.id,
+          lessonNumber: l.sequenceNumber,
+          title: l.title,
+          type: (l.type === 'VIDEO'
+            ? 'Video'
+            : l.type === 'LIVE_PRACTICE'
+              ? 'Live Practice'
+              : 'Document') as LessonType,
+          contentUrl: l.contentUrl ?? null,
+          createdAt: l.createdAt,
+          updatedAt: l.updatedAt,
+          isUnlocked: true,
+        }));
+
+      const parsedPrerequisites = detailed.prerequisites
+        ? detailed.prerequisites
+            .split(/\r?\n/)
+            .map((line) => line.trim())
+            .filter(Boolean)
+        : [];
+
+      const liveCount = (detailed.lessons ?? []).filter(
+        (l) => l.type === 'LIVE_PRACTICE',
+      ).length;
+
       setSelectedCourse((prev) => {
         if (!prev || prev.id !== course.id) return prev;
         return {
           ...prev,
-          description: detailed.description ?? prev.description,
+          title: detailed.title ?? prev.title,
+          description: detailed.description ?? '',
           status: detailed.status ?? prev.status,
           category: detailed.category ?? prev.category,
-          lessons: detailed.lessons?.map((l) => ({
-            id: l.id,
-            lessonNumber: l.sequenceNumber,
-            title: l.title,
-            type: (l.type === 'VIDEO' ? 'Video' : l.type === 'LIVE_PRACTICE' ? 'Live Practice' : 'Document') as LessonType,
-            durationOrMeta: `${l.type} · Lesson ${l.sequenceNumber}`,
-            isUnlocked: true,
-          })) ?? prev.lessons,
+          instructor: detailed.instructor?.fullName ?? prev.instructor,
+          instructorId: detailed.instructor?.id ?? detailed.instructorId ?? prev.instructorId,
+          prerequisites: parsedPrerequisites,
+          lessons: mappedLessons,
+          lessonCount: mappedLessons.length,
+          livePracticesCount: liveCount,
+          createdAt: detailed.createdAt ?? prev.createdAt,
+          updatedAt: detailed.updatedAt ?? prev.updatedAt,
         };
       });
-    } catch (err) {
-      console.debug('[useCourseManagement] Could not fetch detailed course info:', err);
+    } catch (err: unknown) {
+      if (axios.isAxiosError(err) && err.response) {
+        const status = err.response.status;
+        if (status === 401) {
+          setError('Your session has expired. Please log in again.');
+        } else if (status === 404) {
+          setError('Course not found.');
+        } else {
+          setError(`Failed to load course details (HTTP ${status}).`);
+        }
+      } else {
+        setError('Unable to load course details. Please check your network.');
+      }
     }
   };
 

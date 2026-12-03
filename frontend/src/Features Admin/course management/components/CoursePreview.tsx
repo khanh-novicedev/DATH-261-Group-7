@@ -9,8 +9,21 @@ import {
   User,
   Circle,
   ArrowLeft,
+  ExternalLink,
+  Calendar,
 } from 'lucide-react';
 import { Course, Lesson, LessonType } from '../types';
+
+function formatDate(dateStr?: string): string {
+  if (!dateStr) return '—';
+  const parsed = new Date(dateStr);
+  if (Number.isNaN(parsed.getTime())) return dateStr;
+  return parsed.toLocaleDateString('en-US', {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+  });
+}
 
 interface CoursePreviewProps {
   course: Course;
@@ -78,12 +91,18 @@ export const CoursePreview: React.FC<CoursePreviewProps> = ({
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         {/* Course Info */}
         <div>
-          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">
-            {course.title}
-          </h1>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-2xl font-bold text-slate-900 tracking-tight">
+              {course.title}
+            </h1>
+            {course.category && (
+              <span className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-700 border border-slate-200">
+                {course.category}
+              </span>
+            )}
+          </div>
           <p className="text-sm text-slate-500 mt-1">
-            {course.instructor} · {totalLessons} lessons ·{' '}
-            {course.livePracticesCount || 1} live practice
+            {course.instructor}
           </p>
         </div>
 
@@ -170,18 +189,38 @@ export const CoursePreview: React.FC<CoursePreviewProps> = ({
                     </div>
                     <div className="min-w-0">
                       <p className="text-sm font-medium text-slate-900 truncate">
-                        Lesson {lesson.lessonNumber} · {lesson.title}
+                        Lesson {lesson.lessonNumber}: {lesson.title}
                       </p>
                       <p className="text-xs text-slate-500">
-                        {lesson.durationOrMeta}
+                        {lesson.type}
                       </p>
                     </div>
                   </div>
-                  <span className="text-xs text-slate-400 shrink-0 font-normal">
-                    {lesson.isUnlocked ? 'Unlocked' : 'Locked'}
-                  </span>
+                  <div className="flex items-center gap-3 shrink-0">
+                    {lesson.contentUrl && (
+                      <a
+                        href={lesson.contentUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700 hover:underline"
+                      >
+                        <span>Content</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    )}
+                    {lesson.updatedAt && (
+                      <span className="text-xs text-slate-400 font-normal">
+                        {formatDate(lesson.updatedAt)}
+                      </span>
+                    )}
+                  </div>
                 </div>
               ))}
+              {lessons.length === 0 && (
+                <div className="px-6 py-8 text-center text-sm text-slate-400">
+                  No lessons available in this course.
+                </div>
+              )}
             </div>
           </div>
 
@@ -189,27 +228,21 @@ export const CoursePreview: React.FC<CoursePreviewProps> = ({
           <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-2xs space-y-2.5">
             <h2 className="text-base font-bold text-slate-900">Description</h2>
             <p className="text-sm text-slate-600 leading-relaxed">
-              {course.description ||
-                "This course is designed to provide a comprehensive overview of the platform's core features and best practices for course creation. It covers everything from setting up your first lesson to managing advanced user permissions."}
+              {course.description || 'No description provided.'}
             </p>
           </div>
 
-          {/* Prerequisites Card */}
-          <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-2xs space-y-2.5">
-            <h2 className="text-base font-bold text-slate-900">Prerequisites</h2>
-            <div className="text-sm text-slate-600 space-y-1.5 leading-relaxed">
-              {course.prerequisites && course.prerequisites.length > 0 ? (
-                course.prerequisites.map((req, idx) => (
+          {/* Prerequisites Card (only when provided) */}
+          {course.prerequisites && course.prerequisites.length > 0 && (
+            <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-2xs space-y-2.5">
+              <h2 className="text-base font-bold text-slate-900">Prerequisites</h2>
+              <div className="text-sm text-slate-600 space-y-1.5 leading-relaxed">
+                {course.prerequisites.map((req, idx) => (
                   <p key={idx}>• {req}</p>
-                ))
-              ) : (
-                <p>
-                  • Basic understanding of course management systems • Access to the
-                  admin dashboard • Familiarity with user roles and permissions
-                </p>
-              )}
+                ))}
+              </div>
             </div>
-          </div>
+          )}
         </div>
 
         {/* Right Column: Aside Cards (4/12) */}
@@ -230,8 +263,20 @@ export const CoursePreview: React.FC<CoursePreviewProps> = ({
               </div>
               <div className="flex items-center gap-3 text-sm text-slate-700">
                 <Users className="w-4 h-4 text-slate-500 shrink-0" />
-                <span>{course.livePracticesCount || 1} live practice</span>
+                <span>{course.livePracticesCount ?? 0} live practice</span>
               </div>
+              {course.createdAt && (
+                <div className="flex items-center gap-3 text-sm text-slate-700">
+                  <Calendar className="w-4 h-4 text-slate-500 shrink-0" />
+                  <span>Created {formatDate(course.createdAt)}</span>
+                </div>
+              )}
+              {course.updatedAt && (
+                <div className="flex items-center gap-3 text-sm text-slate-700">
+                  <Calendar className="w-4 h-4 text-slate-500 shrink-0" />
+                  <span>Updated {formatDate(course.updatedAt)}</span>
+                </div>
+              )}
               <div className="flex items-center gap-3 text-sm text-slate-700">
                 <User className="w-4 h-4 text-slate-500 shrink-0" />
                 <span>{course.studentCount || 0} students</span>
@@ -244,7 +289,7 @@ export const CoursePreview: React.FC<CoursePreviewProps> = ({
             <div>
               <h2 className="text-lg font-bold text-slate-900">Course forum</h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                {course.forumThreadsCount || 0} threads ·{' '}
+                {course.forumThreadsCount || 0} threads  {' '}
                 {course.unansweredThreadsCount || 0} unanswered
               </p>
             </div>

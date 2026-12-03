@@ -12,7 +12,9 @@ export interface Lesson {
   lessonNumber: number;
   title: string;
   type: LessonType;
-  durationOrMeta: string;
+  contentUrl?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
   isUnlocked: boolean;
 }
 
@@ -20,7 +22,7 @@ export interface Course {
   id: string;
   title: string;
   instructor: string;
-  instructorId?: string;
+  instructorId?: string | null;
   category?: string | null;
   lessonCount?: number;
   enrolments: number;
@@ -34,6 +36,8 @@ export interface Course {
   studentCount?: number;
   forumThreadsCount?: number;
   unansweredThreadsCount?: number;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface CourseMetricsData {
