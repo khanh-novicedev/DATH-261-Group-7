@@ -56,3 +56,12 @@ export async function setUserStatus(userId: string, changeToStatus: UserStatus):
     status
   }
 }
+
+export interface UserDetailResponse {
+  data: User
+}
+
+export async function fetchUserById(userId: string): Promise<User> {
+  const response = await apiClient.get<UserDetailResponse>(`/users/${userId}`)
+  return response.data.data
+}

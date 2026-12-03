@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import axios from 'axios';
 import { FilterState, User } from '../types';
-import { fetchUsers, setUserStatus } from '../api/userApi';
+import { fetchUserById, fetchUsers, setUserStatus } from '../api/userApi';
 
 export const useUserManagement = () => {
   const [users, setUsers] = useState<User[]>([]);
@@ -10,6 +10,7 @@ export const useUserManagement = () => {
   const [isModalOpen, setIsModalOpen] = useState(false);
 
   const [isLoading, setIsLoading] = useState(false);
+  const [isDetailLoading, setIsDetailLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const [page, setPage] = useState(0);
@@ -74,6 +75,52 @@ export const useUserManagement = () => {
   useEffect(() => {
     loadUsers();
   }, [loadUsers]);
+
+  const loadUserById = useCallback(async (userId: string) => {
+    setIsDetailLoading(true);
+    setError(null);
+    try {
+      const detail = await fetchUserById(userId);
+      setSelectedUser(detail);
+    } catch (err: unknown) {
+      if (axios.isAxiosError(err) && err.response) {
+        const status = err.response.status;
+        if (status === 403) {
+          setError('You do not have permission to view user details.');
+        } else if (status === 404) {
+          setError('User not found.');
+          setSelectedUser(null);
+        } else {
+          setError(`Failed to load user details (HTTP ${status}).`);
+        }
+      } else {
+        setError('Unable to connect to the server. Please check your network.');
+      }
+    } finally {
+      setIsDetailLoading(false);
+    }
+  }, []);
+
+  const handleSelectUser = useCallback(
+    (user: User | null) => {
+      if (!user) {
+        setSelectedUser(null);
+        return;
+      }
+      setSelectedUser(user);
+      void loadUserById(user.id);
+    },
+    [loadUserById],
+  );
+
+  // Support opening/refreshing directly with ?userId=<uuid> in URL
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const urlUserId = params.get('userId');
+    if (urlUserId) {
+      void loadUserById(urlUserId);
+    }
+  }, [loadUserById]);
 
   const handleFilterChange = (newFilters: Partial<FilterState>) => {
     setFilters((prev) => ({ ...prev, ...newFilters }));
@@ -157,6 +204,7 @@ export const useUserManagement = () => {
     userToToggle,
     isModalOpen,
     isLoading,
+    isDetailLoading,
     error,
     page,
     totalPages,
@@ -164,7 +212,8 @@ export const useUserManagement = () => {
     size,
     setSize: handleSizeChange,
     handleFilterChange,
-    setSelectedUser,
+    handleSelectUser,
+    loadUserById,
     promptToggleStatus,
     confirmToggleStatus,
     setIsModalOpen,

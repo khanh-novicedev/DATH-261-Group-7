@@ -1,4 +1,5 @@
 import React from 'react';
+import { AlertCircle } from 'lucide-react';
 import { TablePagination } from '../shared/components/TablePagination';
 import { UserFilters } from './components/UserFilters';
 import { UserTable } from './components/UserTable';
@@ -13,6 +14,8 @@ export const UserManagementPage: React.FC = () => {
     selectedUser,
     userToToggle,
     isModalOpen,
+    isDetailLoading,
+    error,
     page,
     totalPages,
     totalElements,
@@ -20,7 +23,7 @@ export const UserManagementPage: React.FC = () => {
     setSize,
     setPage,
     handleFilterChange,
-    setSelectedUser,
+    handleSelectUser,
     promptToggleStatus,
     confirmToggleStatus,
     setIsModalOpen,
@@ -28,11 +31,19 @@ export const UserManagementPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      {error && (
+        <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-red-800 flex items-center gap-2 text-sm">
+          <AlertCircle className="w-5 h-5 text-red-600 shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
+
       {selectedUser ? (
         /* User Detail View */
         <UserDetail
           user={selectedUser}
-          onBack={() => setSelectedUser(null)}
+          isLoading={isDetailLoading}
+          onBack={() => handleSelectUser(null)}
           onToggleStatus={promptToggleStatus}
         />
       ) : (
@@ -57,7 +68,7 @@ export const UserManagementPage: React.FC = () => {
           {/* Users Table */}
           <UserTable
             users={filteredUsers}
-            onViewDetail={(user) => setSelectedUser(user)}
+            onViewDetail={(user) => handleSelectUser(user)}
             onToggleStatus={promptToggleStatus}
           />
 
