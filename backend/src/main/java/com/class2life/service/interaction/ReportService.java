@@ -1,5 +1,6 @@
 package com.class2life.service.interaction;
 
+import com.class2life.common.PageResponse;
 import com.class2life.dto.interaction.*;
 import com.class2life.entity.interaction.*;
 import com.class2life.entity.user.AdminAuditLog;
@@ -9,9 +10,12 @@ import com.class2life.exception.ApiException;
 import com.class2life.exception.ErrorCode;
 import com.class2life.repository.course.CourseRepository;
 import com.class2life.repository.interaction.*;
-import com.class2life.repository.user.AdminAuditLogRepository;
+import com.class2life.repository.audit.AdminAuditLogRepository;
 import com.class2life.repository.user.UserRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
@@ -35,6 +39,9 @@ public class ReportService {
     public ReportResponse create(CreateReportRequest request) {
         User actor = currentUser();
         ensureTargetExists(request.entityType(), request.entityId());
+        if (reportRepository.existsByReporterIdAndReportedEntityTypeAndReportedEntityIdAndStatus(
+                actor.getId(), request.entityType().name(), request.entityId(), ReportStatus.PENDING))
+            throw new ApiException(ErrorCode.ALREADY_REPORTED, "You already have a pending report on this content");
         ReportedContent report = new ReportedContent();
         report.setReporter(actor);
         report.setReportedEntityType(request.entityType().name());
@@ -45,9 +52,12 @@ public class ReportService {
     }
 
     @Transactional(readOnly = true)
-    public List<ReportResponse> list() {
+    public PageResponse<ReportResponse> list(ReportStatus status, Pageable pageable) {
         requireAdmin();
-        return reportRepository.findAllByOrderByCreatedAtDesc().stream().map(this::response).toList();
+        ReportStatus effective = status == null ? ReportStatus.PENDING : status;
+        Pageable safePageable = PageRequest.of(pageable.getPageNumber(), pageable.getPageSize());
+        Page<ReportedContent> page = reportRepository.findByStatusOrderByCreatedAtAsc(effective, safePageable);
+        return PageResponse.of(page.map(this::response));
     }
 
     @Transactional
@@ -63,11 +73,23 @@ public class ReportService {
             case WARN_USER -> warnReportedUser(report);
             case DISMISS -> { }
         }
-        report.setStatus(action == ReportAction.DISMISS ? ReportStatus.DISMISSED : ReportStatus.RESOLVED);
+        ReportStatus outcome = action == ReportAction.DISMISS ? ReportStatus.DISMISSED : ReportStatus.RESOLVED;
+        LocalDateTime now = LocalDateTime.now();
+        report.setStatus(outcome);
         report.setResolvedBy(actor);
-        report.setResolvedAt(LocalDateTime.now());
+        report.setResolvedAt(now);
+        // Other reporters' open reports on the same content get the same outcome, so none stay stuck as PENDING
+        List<ReportedContent> siblings = reportRepository.findByReportedEntityTypeAndReportedEntityIdAndStatus(
+                report.getReportedEntityType(), report.getReportedEntityId(), ReportStatus.PENDING);
+        for (ReportedContent sibling : siblings) {
+            if (sibling.getId().equals(report.getId())) continue;
+            sibling.setStatus(outcome);
+            sibling.setResolvedBy(actor);
+            sibling.setResolvedAt(now);
+        }
+        reportRepository.saveAll(siblings);
         // TODO (follow-up): request.note() is accepted but has no column to be stored in yet
-        AdminAuditLog log = AdminAuditLog.builder().actorId(actor)
+        AdminAuditLog log = AdminAuditLog.builder().actor(actor)
                 .action("RESOLVE_REPORT:" + action.name()).entityType("reported_contents").entityId(report.getId()).build();
         auditRepository.save(log);
         return response(reportRepository.save(report));

@@ -3,6 +3,7 @@ package com.class2life.controller.assessment;
 import com.class2life.common.ApiResponse;
 import com.class2life.dto.assessment.AssignmentResponse;
 import com.class2life.dto.assessment.CreateAssignmentRequest;
+import com.class2life.dto.assessment.LessonAssignmentResponse;
 import com.class2life.dto.assessment.QuizQuestionResponse;
 import com.class2life.service.assessment.AssignmentService;
 import jakarta.validation.Valid;
@@ -13,7 +14,6 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
@@ -30,24 +30,21 @@ public class AssignmentController {
     }
 
     // API: POST /api/lessons/{lessonId}/assignments
-    // Role: INSTRUCTOR (own courses only)
-    // TODO: remove the instructorId request parameter and read the logged-in user from the
-    // SecurityContext once the Leader finishes SecurityConfig; add the role rule at the same time
+    // Role: INSTRUCTOR (own courses only). The instructor is read from the JWT in the service.
     @PostMapping("/lessons/{lessonId}/assignments")
     public ResponseEntity<ApiResponse<AssignmentResponse>> createAssignment(
             @PathVariable UUID lessonId,
-            @RequestParam UUID instructorId,
             @Valid @RequestBody CreateAssignmentRequest request
     ) {
-        AssignmentResponse response = assignmentService.createAssignment(lessonId, instructorId, request);
+        AssignmentResponse response = assignmentService.createAssignment(lessonId, request);
         return new ResponseEntity<>(
                 new ApiResponse<>(true, "Assignment created successfully", response), HttpStatus.CREATED);
     }
 
     // API: GET /api/lessons/{lessonId}/assignments
     @GetMapping("/lessons/{lessonId}/assignments")
-    public ResponseEntity<ApiResponse<List<AssignmentResponse>>> getAssignmentsByLesson(@PathVariable UUID lessonId) {
-        List<AssignmentResponse> response = assignmentService.getAssignmentsByLesson(lessonId);
+    public ResponseEntity<ApiResponse<List<LessonAssignmentResponse>>> getAssignmentsByLesson(@PathVariable UUID lessonId) {
+        List<LessonAssignmentResponse> response = assignmentService.getAssignmentsByLesson(lessonId);
         return ResponseEntity.ok(new ApiResponse<>(true, "Assignments retrieved successfully", response));
     }
 
