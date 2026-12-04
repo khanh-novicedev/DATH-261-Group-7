@@ -1,9 +1,16 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
-import { errorMessage } from "@shared/api";
+import {
+  errorMessage,
+  getSessionFeedbacks,
+  type SessionFeedbackDto,
+} from "@shared/api";
+import type { SessionStatus } from "@shared/types";
 import { ChevronRightIcon } from "./Icons";
 import {
+  broadcastLiveMessageApi,
   createLiveSessionApi,
+  updateLiveSessionStatusApi,
   type TeacherLiveSessionDto,
 } from "../api/teacherLiveApi";
 import type { Course, Lesson } from "../types/course";
@@ -13,6 +20,7 @@ interface ChatMessage {
   author: string;
   text: string;
   time: string;
+  isBroadcast?: boolean;
 }
 
 interface LivePracticeViewProps {
@@ -61,7 +69,7 @@ export function LivePracticeView({
   const [chatOpen, setChatOpen] = useState(true);
   const [handRaised, setHandRaised] = useState(false);
 
-  // State cho API-42: POST /api/live
+  // API-42: POST /api/live
   const [scheduledTime, setScheduledTime] = useState(
     lesson.openAt ? lesson.openAt.slice(0, 16) : defaultScheduledLocal(),
   );
@@ -70,6 +78,23 @@ export function LivePracticeView({
     useState<TeacherLiveSessionDto | null>(null);
   const [isCreatingSession, setIsCreatingSession] = useState(false);
   const [sessionError, setSessionError] = useState("");
+
+  // API-45: PATCH /api/live/{sessionId}/status
+  const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
+
+  // API-46: POST /api/live/{sessionId}/broadcast
+  const [broadcastDraft, setBroadcastDraft] = useState("");
+  const [isBroadcasting, setIsBroadcasting] = useState(false);
+  const [broadcastNotice, setBroadcastNotice] = useState("");
+
+  // API-48: GET /api/live/{sessionId}/feedback
+  const [feedbacks, setFeedbacks] = useState<SessionFeedbackDto[]>([]);
+  const [isLoadingFeedbacks, setIsLoadingFeedbacks] = useState(false);
+  const [feedbackLoaded, setFeedbackLoaded] = useState(false);
+
+  const activeSessionId = createdSession?.id ?? "";
+  const sessionStatus: SessionStatus =
+    createdSession?.sessionStatus ?? createdSession?.status ?? "SCHEDULED";
 
   const handleCreateLiveSession = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -100,10 +125,91 @@ export function LivePracticeView({
           : undefined,
       });
       setCreatedSession(session);
+      setFeedbacks([]);
+      setFeedbackLoaded(false);
     } catch (err: unknown) {
       setSessionError(errorMessage(err));
     } finally {
       setIsCreatingSession(false);
+    }
+  };
+
+  // API-45: Start (ONGOING) / End (COMPLETED) session
+  const handleChangeSessionStatus = async (nextStatus: SessionStatus) => {
+    if (!activeSessionId) return;
+    setSessionError("");
+
+    try {
+      setIsUpdatingStatus(true);
+      const updated = await updateLiveSessionStatusApi(activeSessionId, {
+        status: nextStatus,
+      });
+      setCreatedSession((prev) => ({
+        ...(prev ?? updated),
+        ...updated,
+        sessionStatus: updated.sessionStatus ?? updated.status ?? nextStatus,
+        status: updated.status ?? updated.sessionStatus ?? nextStatus,
+      }));
+
+      if (nextStatus === "COMPLETED") {
+        await handleLoadFeedbacks(activeSessionId);
+      }
+    } catch (err: unknown) {
+      setSessionError(errorMessage(err));
+    } finally {
+      setIsUpdatingStatus(false);
+    }
+  };
+
+  // API-46: Broadcast message to all breakout rooms
+  const handleBroadcastMessage = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const content = broadcastDraft.trim();
+    if (!activeSessionId || !content) return;
+
+    setSessionError("");
+    setBroadcastNotice("");
+
+    try {
+      setIsBroadcasting(true);
+      const res = await broadcastLiveMessageApi(activeSessionId, { content });
+      const now = new Date();
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: res.id ?? `${Date.now()}-${Math.random()}`,
+          author: `${res.senderName ?? "You"} (Broadcast)`,
+          text: res.content ?? content,
+          time: now.toLocaleTimeString([], {
+            hour: "2-digit",
+            minute: "2-digit",
+          }),
+          isBroadcast: true,
+        },
+      ]);
+      setBroadcastDraft("");
+      setBroadcastNotice("Broadcast sent to all breakout rooms.");
+    } catch (err: unknown) {
+      setSessionError(errorMessage(err));
+    } finally {
+      setIsBroadcasting(false);
+    }
+  };
+
+  // API-48: Fetch session feedbacks from Shared API
+  const handleLoadFeedbacks = async (sessionId = activeSessionId) => {
+    if (!sessionId) return;
+    setSessionError("");
+
+    try {
+      setIsLoadingFeedbacks(true);
+      const list = await getSessionFeedbacks(sessionId);
+      setFeedbacks(list);
+      setFeedbackLoaded(true);
+    } catch (err: unknown) {
+      setSessionError(errorMessage(err));
+    } finally {
+      setIsLoadingFeedbacks(false);
     }
   };
 
@@ -131,9 +237,6 @@ export function LivePracticeView({
     setDraft("");
   };
 
-  const sessionStatusLabel =
-    createdSession?.sessionStatus ?? createdSession?.status ?? "SCHEDULED";
-
   return (
     <main className="td-main td-main--course td-live-page">
       <nav className="td-breadcrumb" aria-label="Breadcrumb">
@@ -156,7 +259,7 @@ export function LivePracticeView({
         <div>
           <div className="td-live-status">
             <span className="td-live-status__dot" />
-            LIVE PRACTICE
+            LIVE PRACTICE · {sessionStatus}
           </div>
           <h1 className="td-h1">{lesson.title}</h1>
           <p className="td-subtitle">{course.title} · Meeting room</p>
@@ -171,11 +274,11 @@ export function LivePracticeView({
         </button>
       </header>
 
-      {/* Panel tạo Live Session (API-42: POST /api/live) */}
+      {/* Live Session Controls: API-42 (Create), API-45 (Status), API-46 (Broadcast), API-48 (Feedbacks) */}
       <section
         className="td-card td-card--padded"
         style={{ marginBottom: 16 }}
-        aria-label="Schedule live session"
+        aria-label="Live session management"
       >
         <form
           onSubmit={handleCreateLiveSession}
@@ -217,6 +320,164 @@ export function LivePracticeView({
           </button>
         </form>
 
+        {createdSession && (
+          <div
+            style={{
+              marginTop: 12,
+              paddingTop: 12,
+              borderTop: "1px solid #e2e8f0",
+              display: "grid",
+              gap: 12,
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 12,
+              }}
+            >
+              <p
+                className="td-subtitle"
+                style={{ margin: 0, color: "#15803d" }}
+              >
+                Session ID: <strong>{createdSession.id}</strong> · Status:{" "}
+                <strong>{sessionStatus}</strong> · Time:{" "}
+                <strong>
+                  {new Date(createdSession.scheduledTime).toLocaleString()}
+                </strong>
+              </p>
+
+              {/* API-45: Start / End session */}
+              <div style={{ display: "flex", gap: 8 }}>
+                {sessionStatus === "SCHEDULED" && (
+                  <button
+                    type="button"
+                    className="td-btn td-btn--primary"
+                    disabled={isUpdatingStatus}
+                    onClick={() => handleChangeSessionStatus("ONGOING")}
+                  >
+                    {isUpdatingStatus ? "Starting..." : "Start session"}
+                  </button>
+                )}
+                {sessionStatus === "ONGOING" && (
+                  <button
+                    type="button"
+                    className="td-btn td-btn--outline"
+                    disabled={isUpdatingStatus}
+                    onClick={() => handleChangeSessionStatus("COMPLETED")}
+                  >
+                    {isUpdatingStatus ? "Ending..." : "End session"}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="td-btn td-btn--outline"
+                  disabled={isLoadingFeedbacks}
+                  onClick={() => handleLoadFeedbacks()}
+                >
+                  {isLoadingFeedbacks ? "Loading feedback..." : "View feedback"}
+                </button>
+              </div>
+            </div>
+
+            {/* API-46: Broadcast message to all breakout rooms */}
+            {sessionStatus === "ONGOING" && (
+              <form
+                onSubmit={handleBroadcastMessage}
+                style={{
+                  display: "flex",
+                  flexWrap: "wrap",
+                  alignItems: "center",
+                  gap: 8,
+                }}
+              >
+                <input
+                  type="text"
+                  className="td-lesson-form__input"
+                  style={{ flex: 1, minWidth: 240 }}
+                  value={broadcastDraft}
+                  onChange={(e) => setBroadcastDraft(e.target.value)}
+                  placeholder="Broadcast announcement to all breakout rooms..."
+                />
+                <button
+                  type="submit"
+                  className="td-btn td-btn--primary"
+                  disabled={isBroadcasting || !broadcastDraft.trim()}
+                >
+                  {isBroadcasting ? "Sending..." : "Broadcast"}
+                </button>
+              </form>
+            )}
+
+            {broadcastNotice && (
+              <p
+                className="td-subtitle"
+                style={{ margin: 0, color: "#0369a1" }}
+              >
+                {broadcastNotice}
+              </p>
+            )}
+
+            {/* API-48: Session Feedback list */}
+            {feedbackLoaded && (
+              <div style={{ display: "grid", gap: 8 }}>
+                <strong>Session Feedback ({feedbacks.length})</strong>
+                {feedbacks.length === 0 ? (
+                  <p className="td-subtitle" style={{ margin: 0 }}>
+                    No learner feedback submitted for this session yet.
+                  </p>
+                ) : (
+                  <ul
+                    style={{
+                      listStyle: "none",
+                      margin: 0,
+                      padding: 0,
+                      display: "grid",
+                      gap: 8,
+                    }}
+                  >
+                    {feedbacks.map((fb) => (
+                      <li
+                        key={fb.id}
+                        style={{
+                          padding: "8px 12px",
+                          borderRadius: 8,
+                          background: "#f8fafc",
+                          border: "1px solid #e2e8f0",
+                        }}
+                      >
+                        <div
+                          style={{
+                            display: "flex",
+                            justifyContent: "space-between",
+                            fontSize: 13,
+                          }}
+                        >
+                          <strong>{fb.learnerName ?? fb.learnerId}</strong>
+                          <span>
+                            {fb.rating != null ? `Rating: ${fb.rating}/5` : ""}
+                            {fb.participation
+                              ? ` · Participation: ${fb.participation}`
+                              : ""}
+                          </span>
+                        </div>
+                        {fb.comment && (
+                          <p style={{ margin: "4px 0 0", fontSize: 14 }}>
+                            {fb.comment}
+                          </p>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
         {sessionError && (
           <p
             className="td-course-action-error"
@@ -224,16 +485,6 @@ export function LivePracticeView({
             style={{ marginTop: 8 }}
           >
             {sessionError}
-          </p>
-        )}
-
-        {createdSession && (
-          <p className="td-subtitle" style={{ marginTop: 8, color: "#15803d" }}>
-            Live session created · ID: <strong>{createdSession.id}</strong> ·
-            Status: <strong>{sessionStatusLabel}</strong> · Time:{" "}
-            <strong>
-              {new Date(createdSession.scheduledTime).toLocaleString()}
-            </strong>
           </p>
         )}
       </section>
@@ -337,7 +588,7 @@ export function LivePracticeView({
             <header className="td-live-chat__header">
               <div>
                 <h2>Meeting chat</h2>
-                <p>Messages in this demo session</p>
+                <p>Messages in this session</p>
               </div>
               <button
                 type="button"
