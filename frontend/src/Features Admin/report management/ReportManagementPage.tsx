@@ -20,10 +20,7 @@ export const ReportManagementPage: React.FC = () => {
     setPage,
     setSize,
     handleFilterChange,
-    handleDismissReport,
-    handleWarnUser,
-    handleDeleteContent,
-    handleResolveReport, 
+    handleUpdateStatus, 
   } = useReportManagement();
 
   return (
@@ -75,10 +72,7 @@ export const ReportManagementPage: React.FC = () => {
             <ReportCard
               key={report.id}
               report={report}
-              onDismiss={handleDismissReport}
-              onWarnUser={handleWarnUser}
-              onDeleteContent={handleDeleteContent}
-              onResolve={handleResolveReport}
+              onResolve={handleUpdateStatus}
             />
           ))}
 

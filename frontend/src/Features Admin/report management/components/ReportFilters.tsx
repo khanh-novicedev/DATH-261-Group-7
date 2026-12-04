@@ -11,9 +11,8 @@ export interface ReportFiltersProps {
 
 const STATUS_LABELS: Record<ReportStatus, string> = {
   PENDING: 'Pending',
-  DELETE_CONTENT: 'Delete Content',
-  WARN_USER: 'Warn User',
-  DISMISS: 'Dismiss',
+  RESOLVED: 'Resolved',
+  DISMISSED: 'Dismissed',
 };
 
 export const ReportFilters: React.FC<ReportFiltersProps> = ({

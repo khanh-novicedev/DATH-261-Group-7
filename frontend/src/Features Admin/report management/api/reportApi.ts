@@ -1,5 +1,5 @@
 import { apiClient } from '@shared/api';
-import type { ReportItemDto, ReportListInfo, ReportStatus } from '../types';
+import type { ReportItemDto, ReportListInfo, ReportStatus, ReportAction } from '../types';
 
 export interface ReportResponse {
   success?: boolean;
@@ -32,14 +32,47 @@ export async function fetchReports(params: GetReportsParams = {}): Promise<Repor
   });
 
   const res = response.data;
-  const list = res.data as ReportItemDto[];
-  const pageSize = params.size ?? (list.length > 0 ? list.length : 20);
-  const currentPage = params.page ?? 0;
+  if (!res || !res.data) 
+    return {
+      items: [],
+      page: 0,
+      size: 0,
+      totalElements: 0,
+      totalPages: 0,
+    }
+
+  const pageObj = res.data as ReportListInfo;
+  const items = Array.isArray(pageObj.items) ? pageObj.items : [];
   return {
-    items: list,
-    page: currentPage,
-    size: pageSize,
-    totalElements: list.length,
-    totalPages: list.length > 0 ? Math.ceil(list.length / pageSize) : 1,
+    items,
+    page: pageObj.page ?? 0,
+    size: pageObj.size ?? 20,
+    totalElements: pageObj.totalElements ?? items.length,
+    totalPages: pageObj.totalPages ?? 1,
   };
+}
+
+export interface UpdateReportsParams {
+  action: ReportAction,
+  note?: string
+}
+
+export interface UpdateReportsResponse {
+  data?: {
+    id: string;
+    status: ReportStatus;
+    resolvedBy: string;
+    resolvedAt: string;
+  };
+}
+
+export async function updateReport(
+  reportId: string,
+  params: UpdateReportsParams
+): Promise<UpdateReportsResponse> {
+  const response = await apiClient.put<UpdateReportsResponse>(
+    `/reports/${reportId}/resolve`,
+    params
+  );
+  return response.data ?? {};
 }

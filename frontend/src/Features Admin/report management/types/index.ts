@@ -1,11 +1,8 @@
-export type ReportStatus = 'PENDING' | 'DELETE_CONTENT' | 'WARN_USER' | 'DISMISS';
+export type ReportStatus = 'PENDING' | 'RESOLVED' | 'DISMISSED';
 
-export const REPORT_STATUSES: ReportStatus[] = [
-  'PENDING',
-  'DELETE_CONTENT',
-  'WARN_USER',
-  'DISMISS',
-];
+export const REPORT_STATUSES: ReportStatus[] = [ 'PENDING', 'RESOLVED', 'DISMISSED' ];
+
+export type ReportAction = 'DELETE_CONTENT' | 'WARN_USER' | 'DISMISS'
 
 export interface ReportReporter {
   id: string;

@@ -1,20 +1,14 @@
 import React from 'react';
-import { Clock, ShieldAlert, AlertTriangle, Trash2, XCircle } from 'lucide-react';
-import { ReportItem, ReportStatus } from '../types';
+import { Clock, ShieldAlert, Trash2, XCircle } from 'lucide-react';
+import { ReportItem, ReportStatus, ReportAction } from '../types';
 
 export interface ReportCardProps {
   report: ReportItem;
-  onDismiss?: (id: string) => void;
-  onWarnUser?: (id: string) => void;
-  onDeleteContent?: (id: string) => void;
-  onResolve?: (id: string) => void;
+  onResolve?: (id: string, action: ReportAction) => void;
 }
 
 export const ReportCard: React.FC<ReportCardProps> = ({
   report,
-  onDismiss,
-  onWarnUser,
-  onDeleteContent,
   onResolve,
 }) => {
   const getInitials = (name: string): string => {
@@ -49,24 +43,17 @@ export const ReportCard: React.FC<ReportCardProps> = ({
             Pending
           </span>
         );
-      case 'DELETE_CONTENT':
-        return (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-red-50 text-red-700 border border-red-200">
-            <Trash2 className="w-3.5 h-3.5 text-red-600" />
-            Delete Content
-          </span>
-        );
-      case 'WARN_USER':
-        return (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-orange-50 text-orange-700 border border-orange-200">
-            <AlertTriangle className="w-3.5 h-3.5 text-orange-600" />
-            Warn User
-          </span>
-        );
-      case 'DISMISS':
+      case 'RESOLVED':
         return (
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-100 text-slate-600 border border-slate-200">
             <XCircle className="w-3.5 h-3.5 text-slate-500" />
+              Resolved
+          </span>
+        );
+      case 'DISMISSED':
+        return (
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-red-50 text-red-700 border border-red-200">
+            <Trash2 className="w-3.5 h-3.5 text-red-600" />
             Dismissed
           </span>
         );
@@ -137,7 +124,7 @@ export const ReportCard: React.FC<ReportCardProps> = ({
         <div className="flex items-center justify-end gap-3 flex-wrap pt-1 border-t border-slate-100">
           <button
             type="button"
-            onClick={() => onDismiss?.(report.id)}
+            onClick={() => onResolve?.(report.id, 'DISMISS')}
             className="px-4 py-2 bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-900 text-sm font-medium border border-slate-200 rounded-md transition-colors cursor-pointer shadow-2xs"
           >
             Dismiss Report
@@ -145,7 +132,7 @@ export const ReportCard: React.FC<ReportCardProps> = ({
 
           <button
             type="button"
-            onClick={() => onWarnUser ? onWarnUser(report.id) : onResolve?.(report.id)}
+            onClick={() => onResolve?.(report.id, 'WARN_USER')}
             className="px-4 py-2 bg-amber-50 hover:bg-amber-100 text-amber-900 text-sm font-medium border border-amber-300 rounded-md transition-colors cursor-pointer shadow-2xs"
           >
             Warn User
@@ -153,7 +140,7 @@ export const ReportCard: React.FC<ReportCardProps> = ({
 
           <button
             type="button"
-            onClick={() => onDeleteContent ? onDeleteContent(report.id) : onResolve?.(report.id)}
+            onClick={() => onResolve?.(report.id, 'DELETE_CONTENT')}
             className="px-4 py-2 bg-red-600 hover:bg-red-700 active:bg-red-800 text-white text-sm font-medium rounded-md transition-colors cursor-pointer shadow-2xs"
           >
             Delete Content

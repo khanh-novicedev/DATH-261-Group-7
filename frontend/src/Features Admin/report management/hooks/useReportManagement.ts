@@ -1,8 +1,8 @@
 import { useState, useMemo, useEffect, useCallback } from 'react';
 import axios from 'axios';
-import { ReportFilterState, ReportItem, ReportItemDto, ReportStatus } from '../types';
+import { ReportFilterState, ReportItem, ReportItemDto, ReportAction } from '../types';
 import { Metric } from '../../shared/types/Metric';
-import { fetchReports } from '../api/reportApi';
+import { fetchReports, updateReport } from '../api/reportApi';
 
 function mapReportDtoToItem(dto: ReportItemDto): ReportItem {
   return {
@@ -47,7 +47,7 @@ export const useReportManagement = () => {
         status: filters.status,
       });
 
-      setItems(result.items || []);
+      setItems(Array.isArray(result.items) ? result.items : []);
       setTotalElements(result.totalElements || 0);
       setTotalPages(result.totalPages || 0);
     } catch (err: unknown) {
@@ -88,26 +88,48 @@ export const useReportManagement = () => {
     setPage(0);
   };
 
-  const handleUpdateStatus = (id: string, newStatus: ReportStatus) => {
-    setItems((prev) =>
-      prev.map((item) => (item.id === id ? { ...item, status: newStatus } : item))
-    );
-  };
-
-  const handleDismissReport = (id: string) => {
-    handleUpdateStatus(id, 'DISMISS');
-  };
-
-  const handleWarnUser = (id: string) => {
-    handleUpdateStatus(id, 'WARN_USER');
-  };
-
-  const handleDeleteContent = (id: string) => {
-    handleUpdateStatus(id, 'DELETE_CONTENT');
-  };
-
-  const handleResolveReport = (id: string) => {
-    handleDeleteContent(id);
+  const handleUpdateStatus = async (id: string, action: ReportAction, note?: string) => {
+    setError(null);
+    try {
+      const res = await updateReport(id, { action, note });
+      const updated = res.data;
+  
+      setItems((prev) =>
+        prev.map((item) =>
+          item.id === id
+            ? {
+                ...item,
+                status: updated?.status ?? 'RESOLVED',
+                resolvedBy: updated?.resolvedBy ?? item.resolvedBy,
+                resolvedAt: updated?.resolvedAt ?? new Date().toISOString(),
+              }
+            : item
+        )
+      );
+    } catch (err: unknown) {
+      if (axios.isAxiosError(err) && err.response) {
+        const status = err.response.status;
+        switch (status) {
+          case 400:
+            setError('Invalid action or payload.');
+            break;
+          case 403:
+            setError('You do not have Admin permission to resolve reports.');
+            break;
+          case 404:
+            setError('Report not found.');
+            break;
+          case 409:
+            setError('This report has already been resolved.');
+            await loadReports();
+            break;
+          default:
+            setError(`Failed to resolve report (HTTP ${status}).`);
+        }
+      } else {
+        setError('Network error while resolving report.');
+      }
+    }
   };
 
   const reports = useMemo(() => items.map(mapReportDtoToItem), [items]);
@@ -134,7 +156,7 @@ export const useReportManagement = () => {
 
   const metrics: Metric[] = useMemo(() => {
     const pendingCount = items.filter((i) => i.status === 'PENDING').length;
-    const resolvedCount = items.filter((i) => i.status === 'DELETE_CONTENT' || i.status === 'WARN_USER').length;
+    const resolvedCount = items.filter((i) => i.status === 'RESOLVED').length;
 
     return [
       {
@@ -166,10 +188,7 @@ export const useReportManagement = () => {
     setPage,
     setSize: handleSizeChange,
     handleFilterChange,
-    handleDismissReport,
-    handleWarnUser,
-    handleDeleteContent,
-    handleResolveReport,
+    handleUpdateStatus,
     reload: loadReports,
   };
 };
