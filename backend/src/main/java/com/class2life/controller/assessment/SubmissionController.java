@@ -25,59 +25,50 @@ public class SubmissionController {
     }
 
     // API: POST /api/assignments/{assignmentId}/submissions (multipart/form-data, part name "file")
-    // Role: LEARNER
-    // TODO: remove the userId request parameter and read the logged-in user from the SecurityContext
-    // once the Leader finishes SecurityConfig; add the role rule at the same time
+    // Role: LEARNER. The learner is read from the JWT in the service.
     @PostMapping(value = "/assignments/{assignmentId}/submissions", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<ApiResponse<SubmissionResponse>> submitFile(
             @PathVariable UUID assignmentId,
-            @RequestParam UUID userId,
             @RequestParam("file") MultipartFile file
     ) {
-        SubmissionResponse response = submissionService.submitFile(assignmentId, userId, file);
+        SubmissionResponse response = submissionService.submitFile(assignmentId, file);
         return new ResponseEntity<>(
                 new ApiResponse<>(true, "File submitted successfully", response), HttpStatus.CREATED);
     }
 
     // API: GET /api/assignments/{assignmentId}/submissions/me?page=0&size=10
     // Submission history and results of the logged-in learner, newest first
-    // TODO: same as above, the userId comes from the SecurityContext later
     @GetMapping("/assignments/{assignmentId}/submissions/me")
     public ResponseEntity<ApiResponse<PageResponse<SubmissionResponse>>> getMySubmissions(
             @PathVariable UUID assignmentId,
-            @RequestParam UUID userId,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size
     ) {
-        PageResponse<SubmissionResponse> response = submissionService.getMySubmissions(assignmentId, userId, page, size);
+        PageResponse<SubmissionResponse> response = submissionService.getMySubmissions(assignmentId, page, size);
         return ResponseEntity.ok(new ApiResponse<>(true, "Submissions retrieved successfully", response));
     }
 
     // API: GET /api/assignments/{assignmentId}/submissions?page=0&size=10
-    // Role: INSTRUCTOR (own courses only). Returns the latest submission of each learner.
-    // TODO: the instructorId comes from the SecurityContext later
+    // Role: INSTRUCTOR (own courses only), read from the JWT in the service. Returns the latest submission of each learner.
     @GetMapping("/assignments/{assignmentId}/submissions")
     public ResponseEntity<ApiResponse<PageResponse<SubmissionResponse>>> getLatestSubmissions(
             @PathVariable UUID assignmentId,
-            @RequestParam UUID instructorId,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size
     ) {
         PageResponse<SubmissionResponse> response =
-                submissionService.getLatestSubmissions(assignmentId, instructorId, page, size);
+                submissionService.getLatestSubmissions(assignmentId, page, size);
         return ResponseEntity.ok(new ApiResponse<>(true, "Submissions retrieved successfully", response));
     }
 
-    // API: PATCH /api/submissions/{submissionId}/grade
-    // Role: INSTRUCTOR (own courses only)
-    // TODO: the instructorId comes from the SecurityContext later
+    // API: PUT /api/submissions/{submissionId}/grade
+    // Role: INSTRUCTOR (own courses only), read from the JWT in the service
     @PutMapping("/submissions/{submissionId}/grade")
     public ResponseEntity<ApiResponse<SubmissionResponse>> gradeSubmission(
             @PathVariable UUID submissionId,
-            @RequestParam UUID instructorId,
             @Valid @RequestBody GradeSubmissionRequest request
     ) {
-        SubmissionResponse response = submissionService.gradeSubmission(submissionId, instructorId, request);
+        SubmissionResponse response = submissionService.gradeSubmission(submissionId, request);
         return ResponseEntity.ok(new ApiResponse<>(true, "Submission graded successfully", response));
     }
 }

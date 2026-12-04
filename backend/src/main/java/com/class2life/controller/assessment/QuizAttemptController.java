@@ -29,31 +29,26 @@ public class QuizAttemptController {
     }
 
     // API: POST /api/assignments/{assignmentId}/attempts
-    // Role: LEARNER
-    // TODO: remove the userId request parameter and read the logged-in user from the SecurityContext
-    // once the Leader finishes SecurityConfig; add the role rule at the same time
+    // Role: LEARNER. The learner is read from the JWT in the service.
     @PostMapping
     public ResponseEntity<ApiResponse<QuizAttemptResponse>> submitAttempt(
             @PathVariable UUID assignmentId,
-            @RequestParam UUID userId,
             @Valid @RequestBody SubmitQuizAttemptRequest request
     ) {
-        QuizAttemptResponse response = quizAttemptService.submitAttempt(assignmentId, userId, request);
+        QuizAttemptResponse response = quizAttemptService.submitAttempt(assignmentId, request);
         return new ResponseEntity<>(
                 new ApiResponse<>(true, "Quiz graded successfully", response), HttpStatus.CREATED);
     }
 
     // API: GET /api/assignments/{assignmentId}/attempts?page=0&size=10
     // Attempt history of the logged-in learner, newest first
-    // TODO: same as above, the userId comes from the SecurityContext later
     @GetMapping
     public ResponseEntity<ApiResponse<PageResponse<QuizAttemptResponse>>> getAttemptHistory(
             @PathVariable UUID assignmentId,
-            @RequestParam UUID userId,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size
     ) {
-        PageResponse<QuizAttemptResponse> response = quizAttemptService.getAttemptHistory(assignmentId, userId, page, size);
+        PageResponse<QuizAttemptResponse> response = quizAttemptService.getAttemptHistory(assignmentId, page, size);
         return ResponseEntity.ok(new ApiResponse<>(true, "Attempt history retrieved successfully", response));
     }
 }

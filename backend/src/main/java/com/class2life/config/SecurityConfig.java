@@ -40,21 +40,41 @@ public class SecurityConfig {
                 .cors(cors -> cors.configurationSource(corsConfigurationSource))
                 .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(request -> request
+                        // ---- Public: auth + WebSocket handshake ----
                         .requestMatchers("/api/auth/**").permitAll()
-                        .requestMatchers(HttpMethod.GET, "/api/users/me").authenticated()
+                        .requestMatchers("/ws/**").permitAll()
+
+                        // ---- User & audit (admin) ----
+                        .requestMatchers(HttpMethod.GET, "/api/users/me").authenticated() // must sit above /api/users/**
                         .requestMatchers(HttpMethod.PUT, "/api/users/me").authenticated()
                         .requestMatchers("/api/users/**").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/audit-logs").hasRole("ADMIN")
+
+                        // ---- Enrolment & progress (must sit above the /api/courses/** rules) ----
                         .requestMatchers(HttpMethod.POST, "/api/courses/*/enrolment").hasRole("LEARNER") // Enrol in course
                         .requestMatchers(HttpMethod.DELETE, "/api/courses/*/enrolment").hasRole("LEARNER") // API-20 leave course; must sit above the DELETE /api/courses/** rule
+                        .requestMatchers(HttpMethod.GET, "/api/courses/*/progress").hasRole("LEARNER") // API-23 own progress; must sit above the GET /api/courses/** rule
+                        .requestMatchers("/api/enrolments", "/api/enrolments/**").hasRole("LEARNER")
+
+                        // ---- Course ----
                         .requestMatchers(HttpMethod.POST, "/api/courses", "/api/courses/**").hasAnyRole("ADMIN", "INSTRUCTOR") // Create course
                         .requestMatchers(HttpMethod.PATCH, "/api/courses/**").hasAnyRole("ADMIN", "INSTRUCTOR") // Publish/status
                         .requestMatchers(HttpMethod.DELETE, "/api/courses/**").hasAnyRole("ADMIN", "INSTRUCTOR") // Delete
-                        .requestMatchers(HttpMethod.GET, "/api/courses/*/progress").hasRole("LEARNER") // API-23 own progress; must sit above the GET /api/courses/** rule
                         .requestMatchers(HttpMethod.GET, "/api/courses/**").authenticated()
-                        .requestMatchers("/api/enrolments", "/api/enrolments/**").hasRole("LEARNER")
-                        .requestMatchers("/ws/**").permitAll()
+
+                        // ---- Assessment ----
+                        .requestMatchers(HttpMethod.POST, "/api/lessons/{lessonId}/assignments").hasRole("INSTRUCTOR")
+                        .requestMatchers(HttpMethod.PUT, "/api/submissions/{id}/grade").hasRole("INSTRUCTOR")
+                        .requestMatchers(HttpMethod.POST, "/api/assignments/*/submissions").hasRole("LEARNER")
+                        .requestMatchers(HttpMethod.GET, "/api/assignments/*/submissions").hasRole("INSTRUCTOR")
+                        .requestMatchers(HttpMethod.GET, "/api/assignments/*/submissions/me").hasRole("LEARNER")
+                        .requestMatchers(HttpMethod.POST, "/api/assignments/*/attempts").hasRole("LEARNER")
+                        .requestMatchers(HttpMethod.POST, "/api/assignments/*/questions").hasRole("LEARNER")
+                        .requestMatchers(HttpMethod.POST, "/api/assignments/*/results").hasRole("LEARNER")
+
+                        // ---- Live classroom ----
                         .requestMatchers(HttpMethod.POST, "/api/live", "/api/live/**").hasAnyRole("ADMIN", "INSTRUCTOR")
+
                         .anyRequest().authenticated())
                 .exceptionHandling(ex -> ex
                         .authenticationEntryPoint(authenticationEntryPoint(objectMapper))

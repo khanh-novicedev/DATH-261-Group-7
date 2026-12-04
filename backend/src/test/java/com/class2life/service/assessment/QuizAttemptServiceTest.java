@@ -22,6 +22,7 @@ import com.class2life.entity.assessment.QuizQuestion;
 import com.class2life.entity.user.User;
 import com.class2life.exception.ApiException;
 import com.class2life.exception.ErrorCode;
+import com.class2life.repository.user.UserRepository;
 import com.class2life.mapper.QuizMapper;
 import com.class2life.repository.assessment.AssignmentRepository;
 import com.class2life.repository.assessment.QuizAttemptRepository;
@@ -30,10 +31,12 @@ import com.class2life.repository.assessment.QuizQuestionRepository;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -41,6 +44,8 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
 
 @ExtendWith(MockitoExtension.class)
 class QuizAttemptServiceTest {
@@ -58,7 +63,7 @@ class QuizAttemptServiceTest {
     private QuizAttemptRepository quizAttemptRepository;
 
     @Mock
-    private UserReferenceProvider userReferenceProvider;
+    private UserRepository userRepository;
 
     private QuizAttemptService quizAttemptService;
 
@@ -78,7 +83,12 @@ class QuizAttemptServiceTest {
     @BeforeEach
     void setUp() {
         quizAttemptService = new QuizAttemptService(assignmentRepository, quizQuestionRepository,
-                quizOptionRepository, quizAttemptRepository, userReferenceProvider, new QuizMapper());
+                quizOptionRepository, quizAttemptRepository, userRepository, new QuizMapper());
+
+        User learner = new User();
+        learner.setId(userId);
+        learner.setEmail("learner@class2life.com");
+        loginAs(learner);
 
         assignment = new Assignment();
         assignment.setId(assignmentId);
@@ -92,6 +102,18 @@ class QuizAttemptServiceTest {
         q2RightA = option(question2, true);
         q2RightB = option(question2, true);
         q2Wrong = option(question2, false);
+    }
+
+    @AfterEach
+    void clearSecurityContext() {
+        SecurityContextHolder.clearContext();
+    }
+
+    // Puts this user into the SecurityContext, as the JWT filter would
+    private void loginAs(User user) {
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(user.getEmail(), null, Collections.emptyList()));
+        when(userRepository.findByEmail(user.getEmail())).thenReturn(Optional.of(user));
     }
 
     private QuizQuestion question(int points) {
@@ -116,9 +138,6 @@ class QuizAttemptServiceTest {
     }
 
     private void stubSave() {
-        User user = new User();
-        user.setId(userId);
-        when(userReferenceProvider.getReference(userId)).thenReturn(user);
         when(quizAttemptRepository.save(any(QuizAttempt.class))).thenAnswer(invocation -> invocation.getArgument(0));
     }
 
@@ -132,7 +151,7 @@ class QuizAttemptServiceTest {
                 new QuizAnswerRequest(question1.getId(), List.of(q1Right.getId())),
                 new QuizAnswerRequest(question2.getId(), List.of(q2RightA.getId(), q2RightB.getId()))));
 
-        QuizAttemptResponse response = quizAttemptService.submitAttempt(assignmentId, userId, request);
+        QuizAttemptResponse response = quizAttemptService.submitAttempt(assignmentId, request);
 
         assertEquals(0, new BigDecimal("5").compareTo(response.totalScore()));
         assertEquals(5, response.maxScore());
@@ -150,7 +169,7 @@ class QuizAttemptServiceTest {
                 new QuizAnswerRequest(question1.getId(), List.of(q1Right.getId())),
                 new QuizAnswerRequest(question2.getId(), List.of(q2RightA.getId()))));
 
-        QuizAttemptResponse response = quizAttemptService.submitAttempt(assignmentId, userId, request);
+        QuizAttemptResponse response = quizAttemptService.submitAttempt(assignmentId, request);
 
         assertEquals(0, new BigDecimal("2").compareTo(response.totalScore()));
         assertFalse(response.passed());
@@ -166,7 +185,7 @@ class QuizAttemptServiceTest {
                 new QuizAnswerRequest(question1.getId(), List.of(q1Right.getId(), q1Wrong.getId())),
                 new QuizAnswerRequest(question2.getId(), List.of(q2RightA.getId(), q2RightB.getId()))));
 
-        QuizAttemptResponse response = quizAttemptService.submitAttempt(assignmentId, userId, request);
+        QuizAttemptResponse response = quizAttemptService.submitAttempt(assignmentId, request);
 
         assertEquals(0, new BigDecimal("3").compareTo(response.totalScore()));
     }
@@ -181,7 +200,7 @@ class QuizAttemptServiceTest {
         SubmitQuizAttemptRequest request = new SubmitQuizAttemptRequest(List.of(
                 new QuizAnswerRequest(question1.getId(), List.of(q1Right.getId()))));
 
-        QuizAttemptResponse response = quizAttemptService.submitAttempt(assignmentId, userId, request);
+        QuizAttemptResponse response = quizAttemptService.submitAttempt(assignmentId, request);
 
         assertEquals(0, new BigDecimal("2").compareTo(response.totalScore()));
     }
@@ -195,7 +214,7 @@ class QuizAttemptServiceTest {
                 new QuizAnswerRequest(question1.getId(), List.of(q1Right.getId()))));
 
         ApiException exception = assertThrows(ApiException.class,
-                () -> quizAttemptService.submitAttempt(assignmentId, userId, request));
+                () -> quizAttemptService.submitAttempt(assignmentId, request));
 
         assertEquals(ErrorCode.DEADLINE_PASSED, exception.getErrorCode());
         verify(quizAttemptRepository, never()).save(any(QuizAttempt.class));
@@ -210,7 +229,7 @@ class QuizAttemptServiceTest {
                 new QuizAnswerRequest(question1.getId(), List.of(q1Right.getId()))));
 
         ApiException exception = assertThrows(ApiException.class,
-                () -> quizAttemptService.submitAttempt(assignmentId, userId, request));
+                () -> quizAttemptService.submitAttempt(assignmentId, request));
 
         assertEquals(ErrorCode.ASSIGNMENT_TYPE_MISMATCH, exception.getErrorCode());
     }
@@ -225,7 +244,7 @@ class QuizAttemptServiceTest {
                 new QuizAnswerRequest(question1.getId(), List.of(q2RightA.getId()))));
 
         ApiException exception = assertThrows(ApiException.class,
-                () -> quizAttemptService.submitAttempt(assignmentId, userId, request));
+                () -> quizAttemptService.submitAttempt(assignmentId, request));
 
         assertEquals(ErrorCode.VALIDATION_ERROR, exception.getErrorCode());
         verify(quizAttemptRepository, never()).save(any(QuizAttempt.class));
@@ -241,7 +260,7 @@ class QuizAttemptServiceTest {
                 new QuizAnswerRequest(question1.getId(), List.of(q1Wrong.getId()))));
 
         ApiException exception = assertThrows(ApiException.class,
-                () -> quizAttemptService.submitAttempt(assignmentId, userId, request));
+                () -> quizAttemptService.submitAttempt(assignmentId, request));
 
         assertEquals(ErrorCode.VALIDATION_ERROR, exception.getErrorCode());
     }
@@ -258,7 +277,7 @@ class QuizAttemptServiceTest {
         when(quizAttemptRepository.findByAssignmentIdAndUserId(eq(assignmentId), eq(userId), any(Pageable.class)))
                 .thenReturn(new PageImpl<>(List.of(attempt)));
 
-        PageResponse<QuizAttemptResponse> result = quizAttemptService.getAttemptHistory(assignmentId, userId, 0, 10);
+        PageResponse<QuizAttemptResponse> result = quizAttemptService.getAttemptHistory(assignmentId, 0, 10);
 
         assertEquals(1, result.items().size());
         assertEquals(5, result.items().get(0).maxScore());
@@ -271,7 +290,7 @@ class QuizAttemptServiceTest {
         when(quizQuestionRepository.findByAssignmentId(assignmentId)).thenReturn(List.of(question1, question2));
 
         ApiException exception = assertThrows(ApiException.class,
-                () -> quizAttemptService.getAttemptHistory(assignmentId, userId, 0, 0));
+                () -> quizAttemptService.getAttemptHistory(assignmentId, 0, 0));
 
         assertEquals(ErrorCode.VALIDATION_ERROR, exception.getErrorCode());
     }
