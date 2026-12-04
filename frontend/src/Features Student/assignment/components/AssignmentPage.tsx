@@ -1,4 +1,4 @@
-import { useParams } from 'react-router-dom'
+import { useParams, useSearchParams } from 'react-router-dom'
 import { AlertTriangle, Clock, FileText } from 'lucide-react'
 import { Badge, Banner, Breadcrumb, Button, Card, CardTitle, PageHeading } from '@shared/components'
 import { useSubmission } from '../hooks/useSubmission'
@@ -22,9 +22,11 @@ function daysLeft(iso: string) {
 
 export function AssignmentPage() {
   const { assignmentId = '' } = useParams()
-  const s = useSubmission(assignmentId)
+  const [searchParams] = useSearchParams()
+  const s = useSubmission(assignmentId, searchParams.get('lessonId'))
   const a = s.assignment
 
+  if (s.loadError) return <Banner tone="danger">{s.loadError}</Banner>
   if (s.loading || !a) return <p className="text-sm text-slate-500">Loading…</p>
 
   const locked = s.isLate || s.submission.status !== 'NOT_SUBMITTED'
@@ -33,27 +35,28 @@ export function AssignmentPage() {
 
   return (
     <div className="space-y-4">
-      <Breadcrumb
-        items={[{ label: a.courseTitle, to: `/student/courses/${a.courseId}` }, { label: `Lesson ${a.lessonSequence} · Assignment` }]}
-      />
+      <Breadcrumb items={[{ label: 'My Courses', to: '/student/courses' }, { label: a.title }]} />
       <PageHeading
         title={a.title}
         subtitle={
-          <span className="flex items-center gap-2">
-            <Clock className="h-4 w-4" /> Due {new Date(a.deadline).toLocaleDateString()}
-            {overdue ? ' · Past due' : ` · ${daysLeft(a.deadline)} days left`}
-          </span>
+          a.deadline && (
+            <span className="flex items-center gap-2">
+              <Clock className="h-4 w-4" /> Due {new Date(a.deadline).toLocaleDateString()}
+              {overdue ? ' · Past due' : ` · ${daysLeft(a.deadline)} days left`}
+            </span>
+          )
         }
         actions={<Badge tone={badge.tone}>{badge.label}</Badge>}
       />
 
       <div className="flex gap-6">
         <div className="flex flex-1 flex-col gap-4">
-          <Card className="space-y-2.5 p-5">
-            <CardTitle>Instructions</CardTitle>
-            <p className="text-sm text-slate-600">{a.instructions}</p>
-            <p className="text-sm font-medium text-slate-700">{a.gradingCriteria}</p>
-          </Card>
+          {a.instructions && (
+            <Card className="space-y-2.5 p-5">
+              <CardTitle>Instructions</CardTitle>
+              <p className="text-sm text-slate-600">{a.instructions}</p>
+            </Card>
+          )}
 
           <Card className="space-y-3.5 p-5">
             <CardTitle>Submission</CardTitle>
@@ -87,7 +90,7 @@ export function AssignmentPage() {
             ) : (
               <div className="flex items-center gap-3 rounded-lg border border-slate-200 px-3 py-2.5">
                 <FileText className="h-5 w-5 text-slate-700" />
-                <p className="flex-1 text-sm font-medium">{s.submission.fileName}</p>
+                <p className="flex-1 text-sm font-medium">{s.submission.fileName ?? 'Your file'}</p>
                 <span className="text-xs text-slate-500">Submitted</span>
               </div>
             )}

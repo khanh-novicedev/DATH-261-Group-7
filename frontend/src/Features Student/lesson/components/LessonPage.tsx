@@ -1,6 +1,6 @@
-import { useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { Check, Play } from 'lucide-react'
-import { Banner, Breadcrumb, Button } from '@shared/components'
+import { Banner, Breadcrumb, Button, Card, CardTitle } from '@shared/components'
 import { useLesson } from '../hooks/useLesson'
 import { CourseCompletedDialog } from './CourseCompletedDialog'
 import { QnaPanel } from './QnaPanel'
@@ -67,6 +67,25 @@ export function LessonPage() {
               </Button>
             )}
           </div>
+
+          {lesson.assignments.length > 0 && (
+            <Card className="space-y-2 p-4">
+              <CardTitle>Assignments</CardTitle>
+              {lesson.assignments.map((a) => (
+                <Link
+                  key={a.id}
+                  to={a.route}
+                  className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2.5 hover:bg-slate-50"
+                >
+                  <span className="text-sm font-medium text-slate-900">{a.title}</span>
+                  <span className="text-xs text-slate-500">
+                    {a.type === 'QUIZ' ? 'Quiz' : 'Assignment'}
+                    {a.submitted && ' · Submitted'}
+                  </span>
+                </Link>
+              ))}
+            </Card>
+          )}
         </div>
 
         <QnaPanel threads={l.threads} error={l.qnaError} onAsk={l.ask} onReply={l.reply} />

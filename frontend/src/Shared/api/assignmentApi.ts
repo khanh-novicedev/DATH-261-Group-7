@@ -8,6 +8,14 @@ export function getLessonAssignments(
   return unwrap(apiClient.get(`/lessons/${lessonId}/assignments`));
 }
 
+export async function findLessonAssignment(
+  lessonId: string,
+  assignmentId: string,
+): Promise<AssignmentDto | undefined> {
+  const assignments = await getLessonAssignments(lessonId);
+  return assignments.find((a) => a.id === assignmentId);
+}
+
 // API-30: GET /api/assignments/{assignmentId}/submissions
 export interface AssignmentSubmissionsQuery {
   instructorId: string;

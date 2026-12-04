@@ -5,9 +5,9 @@ import { useAsync } from '@shared/hooks'
 import { getQuiz, submitQuiz } from '../api/quizApi'
 import type { QuizAnswers, QuizAttempt } from '../types'
 
-export function useQuizAttempt(assignmentId: string) {
+export function useQuizAttempt(assignmentId: string, lessonId: string | null) {
   const { user } = useAuth()
-  const { data: quiz, loading, error: loadError } = useAsync(() => getQuiz(assignmentId), [assignmentId])
+  const { data: quiz, loading, error: loadError } = useAsync(() => getQuiz(assignmentId, lessonId), [assignmentId, lessonId])
   const [started, setStarted] = useState(false)
   const [index, setIndex] = useState(0)
   const [answers, setAnswers] = useState<QuizAnswers>({})
@@ -30,7 +30,9 @@ export function useQuizAttempt(assignmentId: string) {
     }
   }, [answers, quiz, user, submitting])
 
-  const phase: 'intro' | 'running' | 'done' = attempt ? 'done' : started ? 'running' : 'intro'
+  let phase: 'intro' | 'running' | 'done' | 'taken' = started ? 'running' : 'intro'
+  if (quiz?.submitted) phase = 'taken'
+  if (attempt) phase = 'done'
 
   return {
     quiz,

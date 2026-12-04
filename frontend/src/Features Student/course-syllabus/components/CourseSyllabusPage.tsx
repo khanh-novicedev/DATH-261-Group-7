@@ -66,7 +66,7 @@ export function CourseSyllabusPage() {
           </div>
           {items.length === 0 && <p className="px-4 pb-4 pt-2 text-sm text-slate-500">No lessons have been added yet.</p>}
           {items.map((item) => (
-            <LessonRow key={item.lessonId} item={item} to={itemRoute(course.id, item)} />
+            <LessonRow key={item.assignment?.id ?? item.lessonId} item={item} to={itemRoute(course.id, item)} />
           ))}
         </Card>
 

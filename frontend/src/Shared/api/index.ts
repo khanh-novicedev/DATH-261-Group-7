@@ -53,6 +53,7 @@ export {
 export type * from "./types";
 export {
   getLessonAssignments,
+  findLessonAssignment,
   getAssignmentSubmissions,
   type AssignmentSubmissionsQuery,
 } from "./assignmentApi";

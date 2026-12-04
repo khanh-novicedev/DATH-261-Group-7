@@ -1,4 +1,4 @@
-import type { CompletionStatus, LessonType, UUID } from '@shared/types'
+import type { AssignmentType, CompletionStatus, LessonType, UUID } from '@shared/types'
 
 export interface LessonDetail {
   id: UUID
@@ -12,6 +12,15 @@ export interface LessonDetail {
   isCompleted: boolean
   previousLessonId: UUID | null
   nextRoute: string | null
+  assignments: LessonAssignment[]
+}
+
+export interface LessonAssignment {
+  id: UUID
+  title: string
+  type: AssignmentType
+  submitted: boolean
+  route: string
 }
 
 export interface LessonProgressUpdate {

@@ -23,6 +23,8 @@ export interface Quiz {
   id: UUID
   title: string
   deadline: string | null
+  passScore: number | null
+  submitted: boolean
   questions: QuizQuestion[]
 }
 

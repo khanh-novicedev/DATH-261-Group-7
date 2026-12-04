@@ -119,6 +119,7 @@ export interface AssignmentDto {
   instructions: string | null;
   passScore: number | null;
   deadline: string | null;
+  submitted?: boolean | null;
   createdAt?: string;
   updatedAt?: string;
 }

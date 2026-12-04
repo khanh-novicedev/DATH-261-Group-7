@@ -1,17 +1,19 @@
-import { apiClient, unwrap } from '@shared/api'
+import { apiClient, findLessonAssignment, unwrap } from '@shared/api'
 import type { Quiz, QuizAnswers, QuizAttempt, QuizQuestion } from '../types'
 
-interface QuizQuestionsResponse {
-  assignmentId: string
-  title: string
-  deadline: string | null
-  questions: QuizQuestion[]
-}
-
-export async function getQuiz(assignmentId: string): Promise<Quiz> {
-  const data = await unwrap<QuizQuestionsResponse | QuizQuestion[]>(apiClient.get(`/assignments/${assignmentId}/questions`))
-  if (Array.isArray(data)) return { id: assignmentId, title: 'Quiz', deadline: null, questions: data }
-  return { id: data.assignmentId, title: data.title, deadline: data.deadline, questions: data.questions }
+export async function getQuiz(assignmentId: string, lessonId: string | null): Promise<Quiz> {
+  const [data, assignment] = await Promise.all([
+    unwrap<{ questions: QuizQuestion[] } | QuizQuestion[]>(apiClient.get(`/assignments/${assignmentId}/questions`)),
+    lessonId ? findLessonAssignment(lessonId, assignmentId) : undefined,
+  ])
+  return {
+    id: assignmentId,
+    title: assignment?.title ?? 'Quiz',
+    deadline: assignment?.deadline ?? null,
+    passScore: assignment?.passScore ?? null,
+    submitted: assignment?.submitted ?? false,
+    questions: Array.isArray(data) ? data : data.questions,
+  }
 }
 
 export function submitQuiz(quiz: Quiz, userId: string, answers: QuizAnswers): Promise<QuizAttempt> {
