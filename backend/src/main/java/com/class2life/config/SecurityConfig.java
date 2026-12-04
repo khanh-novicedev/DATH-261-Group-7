@@ -72,6 +72,9 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/assignments/*/questions").hasRole("LEARNER")
                         .requestMatchers(HttpMethod.POST, "/api/assignments/*/results").hasRole("LEARNER")
 
+                        // ---- File upload ----
+                        .requestMatchers(HttpMethod.POST, "/api/files").hasRole("INSTRUCTOR") // API-18 lesson material
+
                         // ---- Live classroom ----
                         .requestMatchers(HttpMethod.POST, "/api/live", "/api/live/**").hasAnyRole("ADMIN", "INSTRUCTOR")
 
