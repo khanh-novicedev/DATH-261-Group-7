@@ -1,4 +1,11 @@
-import { findMyCourseProgress, getCourse, getLessonAssignments, type AssignmentDto, type LessonDto } from '@shared/api'
+import {
+  findCurrentLiveSession,
+  findMyCourseProgress,
+  getCourse,
+  getLessonAssignments,
+  type AssignmentDto,
+  type LessonDto,
+} from '@shared/api'
 import type { AssignmentType, LessonType } from '@shared/types'
 import type { CourseSyllabus, SyllabusItem } from '../types'
 
@@ -33,7 +40,14 @@ export async function getCourseSyllabus(courseId: string): Promise<CourseSyllabu
   const remaining = lessons.filter((l) => !completedIds.has(l.id))
   const currentId = remaining.find((l) => l.id === progress?.lastPositionLessonId)?.id ?? remaining[0]?.id
   const isEnrolled = course.enrolled ?? progress !== undefined
-  const assignmentsByLesson = await Promise.all(lessons.map((l) => (isEnrolled ? getLessonAssignments(l.id) : [])))
+  const [assignmentsByLesson, liveSessions] = await Promise.all([
+    Promise.all(lessons.map((l) => (isEnrolled ? getLessonAssignments(l.id) : []))),
+    Promise.all(
+      lessons.map((l) =>
+        isEnrolled && l.type === 'LIVE_PRACTICE' ? findCurrentLiveSession(l.id).catch(() => undefined) : undefined,
+      ),
+    ),
+  ])
 
   return {
     course: { id: course.id, title: course.title, description: course.description ?? '', category: course.category },
@@ -48,7 +62,7 @@ export async function getCourseSyllabus(courseId: string): Promise<CourseSyllabu
         type: l.type,
         meta: TYPE_LABEL[l.type] ?? 'Lesson',
         status: completedIds.has(l.id) ? 'done' : progress && l.id === currentId ? 'current' : 'todo',
-        liveSessionId: l.type === 'LIVE_PRACTICE' ? l.id : undefined,
+        liveSessionId: liveSessions[i]?.id,
       }
       return [lessonItem, ...assignmentsByLesson[i].map((a) => assignmentItem(l, a))]
     }),

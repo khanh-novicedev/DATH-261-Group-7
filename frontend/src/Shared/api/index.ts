@@ -7,7 +7,12 @@ export {
   type ReportedEntityType,
 } from "./reportApi";
 export {
+  findCurrentLiveSession,
+  getLessonLiveSessions,
+  getLiveSessionDetail,
+  getLiveSessionHistory,
   getSessionFeedbacks,
+  type LiveSessionDetailDto,
   type LiveSessionSummaryDto,
   type ParticipationLevel,
   type SessionFeedbackDto,

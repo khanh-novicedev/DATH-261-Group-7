@@ -1,41 +1,52 @@
-import { mockResponse } from '@shared/utils'
-import type { LiveSession, SessionHistory } from '../types'
-import { getMyRoom } from './liveRoomApi'
+import {
+  getCourse,
+  getLiveSessionDetail,
+  getLiveSessionHistory,
+  type CourseDto,
+  type LiveSessionDetailDto,
+} from '@shared/api'
+import type { UserSummary } from '@shared/types'
+import type { LiveSession, NoteColor, SessionHistory } from '../types'
 
-const firstSeen = new Map<string, number>()
+const NOTE_COLORS: NoteColor[] = ['yellow', 'blue', 'green', 'pink']
 
-export function resetDemoTimeline(sessionId: string, skipToRoom: boolean) {
-  firstSeen.set(sessionId, skipToRoom ? Date.now() - 30_000 : Date.now())
-}
+const toNoteColor = (color: string) => NOTE_COLORS.find((c) => c === color) ?? 'yellow'
 
-export function getLiveSession(sessionId: string): Promise<LiveSession> {
-  if (!firstSeen.has(sessionId)) firstSeen.set(sessionId, Date.now())
-  const t0 = firstSeen.get(sessionId)!
-  const elapsed = Date.now() - t0
-  const ended = sessionId === 's-ended'
-  return mockResponse(
-    {
-      id: sessionId,
-      title: 'Session title',
-      courseId: 'c-1',
-      courseTitle: 'Course title',
-      lessonSequence: 5,
-      scheduledTime: new Date(ended ? Date.now() - 86_400_000 : t0 + 15_000).toISOString(),
-      status: ended ? 'COMPLETED' : elapsed < 15_000 ? 'SCHEDULED' : 'ONGOING',
-      myRoomId: !ended && elapsed >= 20_000 ? 'r-3' : null,
-    } satisfies LiveSession,
-    50,
-  )
-}
-
-export async function getSessionHistory(sessionId: string): Promise<SessionHistory> {
-  const [session, room] = await Promise.all([getLiveSession(sessionId), getMyRoom(sessionId)])
+export function toLiveSession(detail: LiveSessionDetailDto, course: CourseDto | null): LiveSession {
+  const lesson = course?.lessons?.find((l) => l.id === detail.lessonId)
   return {
-    session: { ...session, status: 'COMPLETED' },
-    roomName: room.name,
-    columns: room.columns,
-    finalNotes: room.notes,
-    messages: room.messages,
-    feedbackSent: false,
+    id: detail.id,
+    title: lesson?.title ?? 'Live practice',
+    courseId: course?.id ?? null,
+    courseTitle: course?.title ?? null,
+    lessonSequence: lesson?.sequenceNumber ?? null,
+    scheduledTime: detail.scheduledTime,
+    status: detail.status,
+    myRoomId: detail.myRoomId,
+  }
+}
+
+export async function getSessionHistory(sessionId: string, courseId: string | null): Promise<SessionHistory> {
+  const [history, detail, course] = await Promise.all([
+    getLiveSessionHistory(sessionId),
+    getLiveSessionDetail(sessionId),
+    courseId ? getCourse(courseId) : null,
+  ])
+  const room = history.rooms[0]
+  const names = new Map(detail.rooms.flatMap((r) => r.participants).map((p) => [p.userId, p.fullName]))
+  const person = (id: string): UserSummary => ({ id, fullName: names.get(id) ?? 'Participant', role: 'LEARNER' })
+
+  return {
+    session: toLiveSession(detail, course),
+    roomName: room?.name ?? '',
+    finalNotes: (room?.notes ?? []).map((n) => ({ ...n, color: toNoteColor(n.color), createdBy: person(n.createdBy) })),
+    messages: (room?.messages ?? []).map((m, i) => ({
+      id: `${m.sentAt}-${i}`,
+      sender: person(m.senderId),
+      content: m.content,
+      isBroadcast: m.isBroadcast,
+      sentAt: m.sentAt,
+    })),
+    feedbackSent: history.feedbacks.length > 0,
   }
 }
