@@ -9,6 +9,7 @@ import com.class2life.entity.assessment.AssignmentType;
 import com.class2life.entity.assessment.QuizAttempt;
 import com.class2life.entity.assessment.QuizOption;
 import com.class2life.entity.assessment.QuizQuestion;
+import com.class2life.entity.user.User;
 import com.class2life.exception.ApiException;
 import com.class2life.exception.ErrorCode;
 import com.class2life.mapper.QuizMapper;
@@ -16,8 +17,11 @@ import com.class2life.repository.assessment.AssignmentRepository;
 import com.class2life.repository.assessment.QuizAttemptRepository;
 import com.class2life.repository.assessment.QuizOptionRepository;
 import com.class2life.repository.assessment.QuizQuestionRepository;
+import com.class2life.repository.user.UserRepository;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Sort;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -37,26 +41,28 @@ public class QuizAttemptService {
     private final QuizQuestionRepository quizQuestionRepository;
     private final QuizOptionRepository quizOptionRepository;
     private final QuizAttemptRepository quizAttemptRepository;
-    private final UserReferenceProvider userReferenceProvider;
+    private final UserRepository userRepository;
     private final QuizMapper quizMapper;
 
     public QuizAttemptService(AssignmentRepository assignmentRepository,
                               QuizQuestionRepository quizQuestionRepository,
                               QuizOptionRepository quizOptionRepository,
                               QuizAttemptRepository quizAttemptRepository,
-                              UserReferenceProvider userReferenceProvider,
+                              UserRepository userRepository,
                               QuizMapper quizMapper) {
         this.assignmentRepository = assignmentRepository;
         this.quizQuestionRepository = quizQuestionRepository;
         this.quizOptionRepository = quizOptionRepository;
         this.quizAttemptRepository = quizAttemptRepository;
-        this.userReferenceProvider = userReferenceProvider;
+        this.userRepository = userRepository;
         this.quizMapper = quizMapper;
     }
 
     // Grades the answers on the server and stores one new quiz_attempts row per attempt (attempts are unlimited)
+    // The learner is the logged-in user, never an id sent by the client
     @Transactional
-    public QuizAttemptResponse submitAttempt(UUID assignmentId, UUID userId, SubmitQuizAttemptRequest request) {
+    public QuizAttemptResponse submitAttempt(UUID assignmentId, SubmitQuizAttemptRequest request) {
+        User learner = currentUser();
         Assignment assignment = findQuizOrThrow(assignmentId);
 
         // TODO: the learner must be enrolled in the course of this lesson:
@@ -98,7 +104,7 @@ public class QuizAttemptService {
 
         QuizAttempt attempt = new QuizAttempt();
         attempt.setAssignment(assignment);
-        attempt.setUser(userReferenceProvider.getReference(userId));
+        attempt.setUser(learner);
         attempt.setTotalScore(BigDecimal.valueOf(totalScore));
         QuizAttempt savedAttempt = quizAttemptRepository.save(attempt);
 
@@ -106,7 +112,8 @@ public class QuizAttemptService {
     }
 
     @Transactional(readOnly = true)
-    public PageResponse<QuizAttemptResponse> getAttemptHistory(UUID assignmentId, UUID userId, int page, int size) {
+    public PageResponse<QuizAttemptResponse> getAttemptHistory(UUID assignmentId, int page, int size) {
+        UUID userId = currentUser().getId();
         Assignment assignment = findQuizOrThrow(assignmentId);
         int maxScore = maxScoreOf(quizQuestionRepository.findByAssignmentId(assignmentId));
 
@@ -115,6 +122,16 @@ public class QuizAttemptService {
 
         return PageResponse.of(attempts.map(
                 attempt -> quizMapper.toQuizAttemptResponse(attempt, maxScore, assignment.getPassScore())));
+    }
+
+    // Same pattern as AssignmentService: the token's name is the email of the logged-in user
+    private User currentUser() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || auth.getName() == null || "anonymousUser".equals(auth.getName())) {
+            throw new ApiException(ErrorCode.UNAUTHORIZED);
+        }
+        return userRepository.findByEmail(auth.getName())
+                .orElseThrow(() -> new ApiException(ErrorCode.USER_NOT_FOUND));
     }
 
     private Assignment findQuizOrThrow(UUID assignmentId) {
