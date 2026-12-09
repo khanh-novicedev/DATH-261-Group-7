@@ -1,4 +1,12 @@
-export { apiClient, ApiError, errorMessage, unwrap } from "./client";
+export {
+  apiClient,
+  ApiError,
+  errorMessage,
+  unwrap,
+  refreshAccessTokenApi,
+  type RefreshTokenRequest,
+  type RefreshTokenResponse,
+} from "./client";
 export { getLessonQna, askQuestion, replyQuestion } from "./qnaApi";
 export {
   reportContent,
@@ -23,6 +31,8 @@ export {
   loginApi,
   logoutApi,
   registerApi,
+  forgotPasswordApi,
+  resetPasswordApi,
   type LoginRequest,
   type LoginResponse,
   type LoginUser,
@@ -30,6 +40,10 @@ export {
   type RegisterResponse,
   type RegisterUser,
   type RegisterRole,
+  type ForgotPasswordRequest,
+  type ForgotPasswordResponse,
+  type ResetPasswordRequest,
+  type ResetPasswordResponse,
 } from "./authApi";
 export {
   getMeApi,

@@ -3,11 +3,18 @@ import { useSearchParams, useNavigate, Link } from 'react-router-dom';
 import { Eye, EyeOff, CheckCircle2, ArrowLeft, GraduationCap, School } from 'lucide-react';
 import { CommonHeader } from './components/LandingPageHeader';
 import { useAuth } from '@shared/context';
-import { loginApi, registerApi, type RegisterRole } from '@shared/api';
+import {
+  loginApi,
+  registerApi,
+  forgotPasswordApi,
+  resetPasswordApi,
+  errorMessage,
+  type RegisterRole,
+} from '@shared/api';
 import type { UserRole } from '@shared/types';
 import axios from 'axios';
 
-export type AuthMode = 'signup' | 'login' | 'reset';
+export type AuthMode = 'signup' | 'login' | 'reset' | 'reset-confirm';
 
 interface AuthenPageProps {
   initialMode?: AuthMode;
@@ -18,15 +25,38 @@ export const AuthenPage: React.FC<AuthenPageProps> = ({ initialMode }) => {
   const navigate = useNavigate();
   const { login } = useAuth();
 
-  const queryMode = (searchParams.get('mode') as AuthMode) || initialMode || 'signup';
+  const urlToken = searchParams.get('token') ?? '';
+  const queryMode =
+    (searchParams.get('mode') as AuthMode) ||
+    (urlToken ? 'reset-confirm' : initialMode) ||
+    'signup';
   const [mode, setMode] = useState<AuthMode>(queryMode);
 
+  // Form states
+  const [email, setEmail] = useState('');
+  const [fullName, setFullName] = useState('');
+  const [role, setRole] = useState<RegisterRole>('LEARNER');
+  const [resetToken, setResetToken] = useState(urlToken);
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [successMessage, setSuccessMessage] = useState('');
+
   useEffect(() => {
-    if (searchParams.get('mode')) {
-      const q = searchParams.get('mode') as AuthMode;
-      if (['signup', 'login', 'reset'].includes(q)) {
-        setMode(q);
-      }
+    const tokenParam = searchParams.get('token');
+    const modeParam = searchParams.get('mode') as AuthMode | null;
+
+    if (tokenParam) {
+      setResetToken(tokenParam);
+      setMode('reset-confirm');
+      return;
+    }
+
+    if (modeParam && ['signup', 'login', 'reset', 'reset-confirm'].includes(modeParam)) {
+      setMode(modeParam);
     }
   }, [searchParams]);
 
@@ -39,26 +69,29 @@ export const AuthenPage: React.FC<AuthenPageProps> = ({ initialMode }) => {
     setConfirmPassword('');
   };
 
-  // Form states
-  const [email, setEmail] = useState('');
-  const [fullName, setFullName] = useState('');
-  const [role, setRole] = useState<RegisterRole>('LEARNER');
-  const [password, setPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
-  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState('');
-  const [successMessage, setSuccessMessage] = useState('');
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     setSuccessMessage('');
 
-    if (!email.trim()) {
+    if (mode !== 'reset-confirm' && !email.trim()) {
       setError('Please provide an email address.');
       return;
+    }
+
+    if (mode === 'reset-confirm') {
+      if (!resetToken.trim()) {
+        setError('Please enter your password reset token.');
+        return;
+      }
+      if (password.length < 8) {
+        setError('New password must be at least 8 characters long.');
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError('Passwords do not match.');
+        return;
+      }
     }
 
     if (mode === 'signup') {
@@ -198,12 +231,38 @@ export const AuthenPage: React.FC<AuthenPageProps> = ({ initialMode }) => {
       return;
     }
 
-    setTimeout(() => {
-      setIsLoading(false);
-      if (mode === 'reset') {
-        setSuccessMessage('Password reset link has been dispatched to your email.');
+    if (mode === 'reset') {
+      try {
+        const res = await forgotPasswordApi({ email: email.trim() });
+        setSuccessMessage(
+          res.message || 'If the email exists, a reset link was sent.',
+        );
+      } catch (err: unknown) {
+        setError(errorMessage(err));
+      } finally {
+        setIsLoading(false);
       }
-    }, 600);
+      return;
+    }
+
+    if (mode === 'reset-confirm') {
+      try {
+        await resetPasswordApi({
+          token: resetToken.trim(),
+          newPassword: password,
+        });
+        setSuccessMessage('Password has been reset successfully! Redirecting to login...');
+        setPassword('');
+        setConfirmPassword('');
+        setResetToken('');
+        setTimeout(() => switchMode('login'), 1500);
+      } catch (err: unknown) {
+        setError(errorMessage(err));
+      } finally {
+        setIsLoading(false);
+      }
+      return;
+    }
   };
 
   return (
@@ -264,6 +323,25 @@ export const AuthenPage: React.FC<AuthenPageProps> = ({ initialMode }) => {
                   </div>
                   <p className="text-sm text-slate-500">
                     Enter your email to receive reset password link.
+                  </p>
+                </>
+              )}
+
+              {mode === 'reset-confirm' && (
+                <>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => switchMode('reset')}
+                      className="p-1 -ml-1 text-slate-500 hover:text-slate-800 rounded transition-colors cursor-pointer"
+                      title="Back to forgot password"
+                    >
+                      <ArrowLeft className="w-4 h-4" />
+                    </button>
+                    <h1 className="text-xl font-bold text-slate-900 tracking-tight">Set new password</h1>
+                  </div>
+                  <p className="text-sm text-slate-500">
+                    Enter your reset token and choose a new password.
                   </p>
                 </>
               )}
@@ -340,35 +418,60 @@ export const AuthenPage: React.FC<AuthenPageProps> = ({ initialMode }) => {
                 </div>
               )}
 
-              {/* Email Input */}
-              <div className="space-y-1.5">
-                <label className="block text-sm font-medium text-slate-900">
-                  Email
-                </label>
-                <div className="relative">
-                  <input
-                    type="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="@example.com"
-                    required
-                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900 focus:border-transparent transition-all shadow-2xs"
-                  />
-                </div>
-              </div>
-
-              {/* Password Input (Login & Sign up) */}
-              {(mode === 'signup' || mode === 'login') && (
+              {/* Email Input (Not needed for reset-confirm) */}
+              {mode !== 'reset-confirm' && (
                 <div className="space-y-1.5">
                   <label className="block text-sm font-medium text-slate-900">
-                    Password
+                    Email
+                  </label>
+                  <div className="relative">
+                    <input
+                      type="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="@example.com"
+                      required
+                      className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900 focus:border-transparent transition-all shadow-2xs"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* Reset Token Input (reset-confirm only) */}
+              {mode === 'reset-confirm' && (
+                <div className="space-y-1.5">
+                  <label className="block text-sm font-medium text-slate-900">
+                    Reset Token
+                  </label>
+                  <div className="relative">
+                    <input
+                      type="text"
+                      value={resetToken}
+                      onChange={(e) => setResetToken(e.target.value)}
+                      placeholder="Paste your reset token"
+                      required
+                      className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900 focus:border-transparent transition-all shadow-2xs"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* Password Input (Login, Sign up, & Reset Confirm) */}
+              {(mode === 'signup' || mode === 'login' || mode === 'reset-confirm') && (
+                <div className="space-y-1.5">
+                  <label className="block text-sm font-medium text-slate-900">
+                    {mode === 'reset-confirm' ? 'New password' : 'Password'}
                   </label>
                   <div className="relative">
                     <input
                       type={showPassword ? 'text' : 'password'}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      placeholder={mode === 'signup' ? 'At least 8 characters' : 'Enter your password'}
+                      placeholder={
+                        mode === 'signup' || mode === 'reset-confirm'
+                          ? 'At least 8 characters'
+                          : 'Enter your password'
+                      }
                       required
                       className="w-full pl-3 pr-10 py-2 text-sm bg-white border border-slate-300 rounded-md text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900 focus:border-transparent transition-all shadow-2xs"
                     />
@@ -383,8 +486,8 @@ export const AuthenPage: React.FC<AuthenPageProps> = ({ initialMode }) => {
                 </div>
               )}
 
-              {/* Confirm Password Input (Sign up only) */}
-              {mode === 'signup' && (
+              {/* Confirm Password Input (Sign up & Reset Confirm) */}
+              {(mode === 'signup' || mode === 'reset-confirm') && (
                 <div className="space-y-1.5">
                   <label className="block text-sm font-medium text-slate-900">
                     Confirm password
@@ -422,6 +525,8 @@ export const AuthenPage: React.FC<AuthenPageProps> = ({ initialMode }) => {
                     ? 'Sign up'
                     : mode === 'login'
                     ? 'Log in'
+                    : mode === 'reset-confirm'
+                    ? 'Reset password'
                     : 'Send reset link'}
                 </button>
               </div>
@@ -444,6 +549,31 @@ export const AuthenPage: React.FC<AuthenPageProps> = ({ initialMode }) => {
             )}
 
             {mode === 'reset' && (
+              <div className="pt-2 border-t border-slate-100 text-center space-y-1.5">
+                <p className="text-xs text-slate-500">
+                  Already have a reset token?{' '}
+                  <button
+                    type="button"
+                    onClick={() => switchMode('reset-confirm')}
+                    className="text-blue-600 hover:underline font-semibold cursor-pointer"
+                  >
+                    Enter token
+                  </button>
+                </p>
+                <p className="text-xs text-slate-500">
+                  Remember your password?{' '}
+                  <button
+                    type="button"
+                    onClick={() => switchMode('login')}
+                    className="text-blue-600 hover:underline font-semibold cursor-pointer"
+                  >
+                    Back to Log in
+                  </button>
+                </p>
+              </div>
+            )}
+
+            {mode === 'reset-confirm' && (
               <div className="pt-2 border-t border-slate-100 text-center">
                 <p className="text-xs text-slate-500">
                   Remember your password?{' '}

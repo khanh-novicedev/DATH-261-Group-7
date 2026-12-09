@@ -56,3 +56,31 @@ export async function registerApi(payload: RegisterRequest): Promise<RegisterRes
   const response = await apiClient.post<RegisterResponse>('/auth/register', payload)
   return response.data
 }
+
+export interface ForgotPasswordRequest {
+  email: string
+}
+
+export interface ForgotPasswordResponse {
+  data: null
+  message?: string
+}
+
+export async function forgotPasswordApi(payload: ForgotPasswordRequest): Promise<ForgotPasswordResponse> {
+  const response = await apiClient.post<ForgotPasswordResponse>('/auth/forgot-password', payload)
+  return response.data
+}
+
+export interface ResetPasswordRequest {
+  token: string
+  newPassword: string
+}
+
+export interface ResetPasswordResponse {
+  data: null
+}
+
+export async function resetPasswordApi(payload: ResetPasswordRequest): Promise<ResetPasswordResponse> {
+  const response = await apiClient.post<ResetPasswordResponse>('/auth/reset-password', payload)
+  return response.data
+}

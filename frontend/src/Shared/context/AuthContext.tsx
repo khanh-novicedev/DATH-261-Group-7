@@ -1,4 +1,4 @@
-import { useState, useCallback, type ReactNode } from 'react'
+import { useState, useCallback, useEffect, type ReactNode } from 'react'
 import { AuthContext } from './authContextValue'
 import type { UserSummary } from '@shared/types'
 
@@ -37,6 +37,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     localStorage.removeItem('user')
     setUser(null)
   }, [])
+
+  useEffect(() => {
+    const onSessionExpired = () => {
+      logout()
+    }
+    window.addEventListener('auth:session-expired', onSessionExpired)
+    return () => window.removeEventListener('auth:session-expired', onSessionExpired)
+  }, [logout])
 
   return (
     <AuthContext.Provider value={{ user, login, updateUser, logout }}>

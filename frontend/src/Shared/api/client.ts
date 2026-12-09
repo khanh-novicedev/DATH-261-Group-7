@@ -6,11 +6,105 @@ export const apiClient = axios.create({
   headers: { 'Content-Type': 'application/json' },
 })
 
+export interface RefreshTokenRequest {
+  refreshToken: string
+}
+
+export interface RefreshTokenResponse {
+  data: {
+    accessToken: string
+    expiresIn: number
+  }
+}
+
+export async function refreshAccessTokenApi(refreshToken: string): Promise<RefreshTokenResponse> {
+  const response = await apiClient.post<RefreshTokenResponse>(
+    '/auth/refresh',
+    { refreshToken } satisfies RefreshTokenRequest,
+  )
+  return response.data
+}
+
 apiClient.interceptors.request.use((config: InternalAxiosRequestConfig) => {
+  const isPublicAuthRequest =
+    config.url?.includes('/auth/refresh') ||
+    config.url?.includes('/auth/forgot-password') ||
+    config.url?.includes('/auth/reset-password')
   const token = localStorage.getItem('accessToken')
-  if (token && config.headers) config.headers.Authorization = `Bearer ${token}`
+  if (token && config.headers && !isPublicAuthRequest) {
+    config.headers.Authorization = `Bearer ${token}`
+  }
   return config
 })
+
+interface RetryableRequestConfig extends InternalAxiosRequestConfig {
+  _retry?: boolean
+}
+
+let refreshPromise: Promise<string> | null = null
+
+function clearSessionAndNotify() {
+  localStorage.removeItem('accessToken')
+  localStorage.removeItem('refreshToken')
+  localStorage.removeItem('user')
+  window.dispatchEvent(new CustomEvent('auth:session-expired'))
+}
+
+apiClient.interceptors.response.use(
+  (response) => response,
+  async (error: AxiosError<ApiEnvelope<unknown>>) => {
+    const originalRequest = error.config as RetryableRequestConfig | undefined
+    const status = error.response?.status
+    const errorCode = error.response?.data?.errorCode
+    const requestUrl = originalRequest?.url ?? ''
+
+    const isAuthEndpoint =
+      requestUrl.includes('/auth/refresh') ||
+      requestUrl.includes('/auth/login') ||
+      requestUrl.includes('/auth/logout')
+
+    if (
+      status === 401 &&
+      errorCode === 'TOKEN_EXPIRED' &&
+      originalRequest &&
+      !originalRequest._retry &&
+      !isAuthEndpoint
+    ) {
+      const refreshToken = localStorage.getItem('refreshToken')
+      if (!refreshToken) {
+        clearSessionAndNotify()
+        return Promise.reject(error)
+      }
+
+      originalRequest._retry = true
+
+      try {
+        if (!refreshPromise) {
+          refreshPromise = refreshAccessTokenApi(refreshToken)
+            .then((res) => {
+              const newAccessToken = res.data.accessToken
+              localStorage.setItem('accessToken', newAccessToken)
+              return newAccessToken
+            })
+            .finally(() => {
+              refreshPromise = null
+            })
+        }
+
+        const newAccessToken = await refreshPromise
+        if (originalRequest.headers) {
+          originalRequest.headers.Authorization = `Bearer ${newAccessToken}`
+        }
+        return apiClient(originalRequest)
+      } catch (refreshError) {
+        clearSessionAndNotify()
+        return Promise.reject(refreshError)
+      }
+    }
+
+    return Promise.reject(error)
+  },
+)
 
 export class ApiError extends Error {
   status: number
@@ -30,6 +124,8 @@ const FRIENDLY_MESSAGES: Record<string, string> = {
   FORBIDDEN: 'You do not have permission to do this.',
   UNAUTHORIZED: 'Please log in to continue.',
   TOKEN_EXPIRED: 'Your session has expired. Please log in again.',
+  INVALID_REFRESH_TOKEN: 'Your session is invalid or expired. Please log in again.',
+  INVALID_RESET_TOKEN: 'This password reset link is invalid, expired, or has already been used.',
   VALIDATION_ERROR: 'Some fields are invalid.',
   COURSE_NOT_FOUND: 'Course not found.',
   EMAIL_ALREADY_EXISTS: 'The provided email is already registered.',
