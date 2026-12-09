@@ -7,6 +7,8 @@ import {
 import { useAuth } from "@shared/context";
 import { createAssignmentApi } from "../api/assignmentApi";
 import { ChevronRightIcon } from "./Icons";
+import { LessonQnaPanel } from "./LessonQnaPanel";
+import { getStoredInstructorQuiz } from "./QuizBuilderView";
 import type { Course, Lesson, LessonType } from "../types/course";
 
 interface LessonDetailViewProps {
@@ -15,6 +17,8 @@ interface LessonDetailViewProps {
   onBack: () => void;
   onGoToCourses: () => void;
   onSelectAssignment?: (assignment: AssignmentDto) => void;
+  onOpenQuizBuilder?: (quizAssignment?: AssignmentDto) => void;
+  onQnaMutated?: () => void;
 }
 
 const typeLabels: Record<LessonType, string> = {
@@ -39,6 +43,8 @@ export function LessonDetailView({
   onBack,
   onGoToCourses,
   onSelectAssignment,
+  onOpenQuizBuilder,
+  onQnaMutated,
 }: LessonDetailViewProps) {
   const [assignments, setAssignments] = useState<AssignmentDto[]>([]);
   const [loadingAssignments, setLoadingAssignments] = useState(false);
@@ -82,7 +88,7 @@ export function LessonDetailView({
     setLoadingAssignments(true);
     setAssignmentError("");
 
-    // API-26: Lấy danh sách assignment gắn với lesson này
+    // API-26: Lấy danh sách assignment & quiz gắn với lesson này
     getLessonAssignments(lesson.id)
       .then((data) => {
         if (active) setAssignments(data ?? []);
@@ -100,7 +106,6 @@ export function LessonDetailView({
   }, [lesson.id]);
 
   const typeLabel = typeLabels[lesson.type];
-
   const sectionTitle =
     lesson.type === "document" ? "Learning material" : "Lesson details";
 
@@ -135,142 +140,189 @@ export function LessonDetailView({
       </div>
 
       <div className="td-lesson-detail__grid">
-        <section className="td-card td-lesson-detail__card">
-          <h2 className="td-h3">{sectionTitle}</h2>
+        <div style={{ display: "grid", gap: 16 }}>
+          <section className="td-card td-lesson-detail__card">
+            <h2 className="td-h3">{sectionTitle}</h2>
 
-          <p className="td-lesson-detail__description">
-            {lesson.description || lesson.detail || "No description provided."}
-          </p>
+            <p className="td-lesson-detail__description">
+              {lesson.description ||
+                lesson.detail ||
+                "No description provided."}
+            </p>
 
-          <div className="td-lesson-detail__times">
-            <div>
-              <span>Opens</span>
-              <strong>{formatDateTime(lesson.openAt)}</strong>
+            <div className="td-lesson-detail__times">
+              <div>
+                <span>Opens</span>
+                <strong>{formatDateTime(lesson.openAt)}</strong>
+              </div>
+
+              <div>
+                <span>Closes</span>
+                <strong>{formatDateTime(lesson.closeAt)}</strong>
+              </div>
             </div>
 
-            <div>
-              <span>Closes</span>
-              <strong>{formatDateTime(lesson.closeAt)}</strong>
-            </div>
-          </div>
-
-          {/* Danh sách Assignment (API-26) gắn trong Lesson */}
-          <div className="td-lesson-detail__notice">
-            <h3>Assignments & Quizzes ({assignments.length})</h3>
-
-            <div
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-              }}
-            >
-              <h3>Assignments & Quizzes ({assignments.length})</h3>
-              <button
-                type="button"
-                className="td-btn td-btn--primary"
-                onClick={() => setShowCreateForm((v) => !v)}
-              >
-                {showCreateForm ? "Cancel" : "+ New assignment"}
-              </button>
-            </div>
-
-            {showCreateForm && (
-              <form
-                onSubmit={(e) => void handleCreateFileAssignment(e)}
+            {/* Danh sách Assignment & Quiz (API-26) gắn trong Lesson */}
+            <div className="td-lesson-detail__notice">
+              <div
                 style={{
-                  display: "grid",
-                  gap: 10,
-                  margin: "12px 0",
-                  padding: 12,
-                  border: "1px solid #cbd5e1",
-                  borderRadius: 8,
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  flexWrap: "wrap",
+                  gap: 8,
                 }}
               >
-                <input
-                  className="td-lesson-form__input"
-                  placeholder="Assignment title (e.g. Lab 1 Report)"
-                  value={newTitle}
-                  onChange={(e) => setNewTitle(e.target.value)}
-                  required
-                />
-                <textarea
-                  className="td-lesson-form__input"
-                  rows={2}
-                  placeholder="Instructions (optional)"
-                  value={newInstructions}
-                  onChange={(e) => setNewInstructions(e.target.value)}
-                />
-                <input
-                  type="datetime-local"
-                  className="td-lesson-form__input"
-                  value={newDeadline}
-                  onChange={(e) => setNewDeadline(e.target.value)}
-                />
-                <button
-                  type="submit"
-                  className="td-btn td-btn--primary"
-                  disabled={isCreating}
-                >
-                  {isCreating ? "Creating..." : "Create assignment"}
-                </button>
-              </form>
-            )}
-
-            {assignmentError && (
-              <p className="td-course-action-error" role="alert">
-                {assignmentError}
-              </p>
-            )}
-
-            {loadingAssignments ? (
-              <p>Loading assignments...</p>
-            ) : assignments.length === 0 ? (
-              <p>No assignments attached to this lesson.</p>
-            ) : (
-              <ul
-                style={{
-                  listStyle: "none",
-                  padding: 0,
-                  marginTop: 12,
-                  display: "grid",
-                  gap: 10,
-                }}
-              >
-                {assignments.map((item) => (
-                  <li
-                    key={item.id}
-                    style={{
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "center",
-                      padding: "10px 12px",
-                      border: "1px solid #e2e8f0",
-                      borderRadius: 8,
-                    }}
+                <h3 style={{ margin: 0 }}>
+                  Assignments &amp; Quizzes ({assignments.length})
+                </h3>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  {onOpenQuizBuilder && (
+                    <button
+                      type="button"
+                      className="td-btn td-btn--outline"
+                      onClick={() => onOpenQuizBuilder(undefined)}
+                    >
+                      + New quiz
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="td-btn td-btn--primary"
+                    onClick={() => setShowCreateForm((v) => !v)}
                   >
-                    <div>
-                      <strong>{item.title}</strong>
-                      <div style={{ fontSize: 13, color: "#64748b" }}>
-                        Type: {item.type} · Due: {formatDateTime(item.deadline)}
-                      </div>
-                    </div>
+                    {showCreateForm ? "Cancel" : "+ New assignment"}
+                  </button>
+                </div>
+              </div>
 
-                    {item.type === "FILE_SUBMISSION" && onSelectAssignment && (
-                      <button
-                        type="button"
-                        className="td-btn td-btn--outline"
-                        onClick={() => onSelectAssignment(item)}
+              {showCreateForm && (
+                <form
+                  onSubmit={(e) => void handleCreateFileAssignment(e)}
+                  style={{
+                    display: "grid",
+                    gap: 10,
+                    margin: "12px 0",
+                    padding: 12,
+                    border: "1px solid #cbd5e1",
+                    borderRadius: 8,
+                  }}
+                >
+                  <input
+                    className="td-lesson-form__input"
+                    placeholder="Assignment title (e.g. Lab 1 Report)"
+                    value={newTitle}
+                    onChange={(e) => setNewTitle(e.target.value)}
+                    required
+                  />
+                  <textarea
+                    className="td-lesson-form__input"
+                    rows={2}
+                    placeholder="Instructions (optional)"
+                    value={newInstructions}
+                    onChange={(e) => setNewInstructions(e.target.value)}
+                  />
+                  <input
+                    type="datetime-local"
+                    className="td-lesson-form__input"
+                    value={newDeadline}
+                    onChange={(e) => setNewDeadline(e.target.value)}
+                  />
+                  <button
+                    type="submit"
+                    className="td-btn td-btn--primary"
+                    disabled={isCreating}
+                  >
+                    {isCreating ? "Creating..." : "Create assignment"}
+                  </button>
+                </form>
+              )}
+
+              {assignmentError && (
+                <p className="td-course-action-error" role="alert">
+                  {assignmentError}
+                </p>
+              )}
+
+              {loadingAssignments ? (
+                <p>Loading assignments &amp; quizzes...</p>
+              ) : assignments.length === 0 ? (
+                <p>No assignments or quizzes attached to this lesson yet.</p>
+              ) : (
+                <ul
+                  style={{
+                    listStyle: "none",
+                    padding: 0,
+                    marginTop: 12,
+                    display: "grid",
+                    gap: 10,
+                  }}
+                >
+                  {assignments.map((item) => {
+                    const storedQuiz =
+                      item.type === "QUIZ"
+                        ? getStoredInstructorQuiz(item.id, lesson.id)
+                        : undefined;
+
+                    return (
+                      <li
+                        key={item.id}
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          gap: 12,
+                          padding: "10px 12px",
+                          border: "1px solid #e2e8f0",
+                          borderRadius: 8,
+                        }}
                       >
-                        View submissions
-                      </button>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        </section>
+                        <div>
+                          <strong>{item.title}</strong>
+                          <div style={{ fontSize: 13, color: "#64748b" }}>
+                            Type:{" "}
+                            {item.type === "QUIZ" ? "Quiz" : "File Assignment"}
+                            {item.type === "QUIZ" && storedQuiz
+                              ? ` · ${storedQuiz.questions.length} question${storedQuiz.questions.length === 1 ? "" : "s"}`
+                              : ""}
+                            {item.type === "QUIZ" && item.passScore != null
+                              ? ` · Pass score: ${item.passScore}`
+                              : ""}
+                            {" · "}Due: {formatDateTime(item.deadline)}
+                          </div>
+                        </div>
+
+                        {item.type === "FILE_SUBMISSION" &&
+                          onSelectAssignment && (
+                            <button
+                              type="button"
+                              className="td-btn td-btn--outline"
+                              onClick={() => onSelectAssignment(item)}
+                            >
+                              View submissions
+                            </button>
+                          )}
+
+                        {item.type === "QUIZ" && onOpenQuizBuilder && (
+                          <button
+                            type="button"
+                            className="td-btn td-btn--outline"
+                            onClick={() => onOpenQuizBuilder(item)}
+                          >
+                            View / Edit quiz
+                          </button>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          </section>
+
+          {/* Khung chat Q&A + Report ngay trong bài học */}
+          <LessonQnaPanel lessonId={lesson.id} onQnaMutated={onQnaMutated} />
+        </div>
 
         <aside className="td-card td-lesson-detail__card">
           <h2 className="td-h3">Lesson attachment</h2>

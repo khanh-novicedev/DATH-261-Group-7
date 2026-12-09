@@ -1,8 +1,12 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import {
   errorMessage,
+  getLessonLiveSessions,
+  getLiveSessionDetail,
   getSessionFeedbacks,
+  type LiveSessionDetailDto,
+  type LiveSessionSummaryDto,
   type SessionFeedbackDto,
 } from "@shared/api";
 import type { SessionStatus } from "@shared/types";
@@ -56,6 +60,25 @@ function defaultScheduledLocal(): string {
   )}T${pad(nextHour.getHours())}:${pad(nextHour.getMinutes())}`;
 }
 
+function getSummaryStatus(s: LiveSessionSummaryDto): SessionStatus {
+  return s.status ?? s.sessionStatus ?? "SCHEDULED";
+}
+
+function pickCurrentSession(
+  sessions: LiveSessionSummaryDto[],
+): LiveSessionSummaryDto | undefined {
+  const byStatus = (status: SessionStatus) =>
+    sessions.filter((s) => getSummaryStatus(s) === status);
+  const timeOf = (s: LiveSessionSummaryDto) =>
+    new Date(s.scheduledTime).getTime();
+
+  return (
+    byStatus("ONGOING")[0] ??
+    byStatus("SCHEDULED").sort((a, b) => timeOf(a) - timeOf(b))[0] ??
+    byStatus("COMPLETED").sort((a, b) => timeOf(b) - timeOf(a))[0]
+  );
+}
+
 export function LivePracticeView({
   course,
   lesson,
@@ -79,6 +102,14 @@ export function LivePracticeView({
   const [isCreatingSession, setIsCreatingSession] = useState(false);
   const [sessionError, setSessionError] = useState("");
 
+  // API-43 & API-44: Fetch lesson live sessions & session detail/rooms from Shared API
+  const [lessonSessions, setLessonSessions] = useState<LiveSessionSummaryDto[]>(
+    [],
+  );
+  const [sessionDetail, setSessionDetail] =
+    useState<LiveSessionDetailDto | null>(null);
+  const [isLoadingSessionData, setIsLoadingSessionData] = useState(false);
+
   // API-45: PATCH /api/live/{sessionId}/status
   const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
 
@@ -94,7 +125,82 @@ export function LivePracticeView({
 
   const activeSessionId = createdSession?.id ?? "";
   const sessionStatus: SessionStatus =
-    createdSession?.sessionStatus ?? createdSession?.status ?? "SCHEDULED";
+    sessionDetail?.status ??
+    createdSession?.sessionStatus ??
+    createdSession?.status ??
+    "SCHEDULED";
+
+  // API-44: Load session detail & breakout rooms from Shared API
+  const loadSessionDetail = useCallback(async (sessionId: string) => {
+    if (!UUID_REGEX.test(sessionId)) return;
+    try {
+      const detail = await getLiveSessionDetail(sessionId);
+      setSessionDetail(detail);
+      setCreatedSession((prev) =>
+        prev && prev.id === detail.id
+          ? {
+              ...prev,
+              status: detail.status,
+              sessionStatus: detail.status,
+              scheduledTime: detail.scheduledTime,
+            }
+          : prev,
+      );
+    } catch (err: unknown) {
+      setSessionError(errorMessage(err));
+    }
+  }, []);
+
+  // API-43: Load existing live sessions for this lesson on mount / refresh
+  const loadLessonSessions = useCallback(
+    async (preferredSessionId?: string) => {
+      if (!UUID_REGEX.test(lesson.id)) return;
+      setSessionError("");
+      setIsLoadingSessionData(true);
+
+      try {
+        const list = await getLessonLiveSessions(lesson.id);
+        setLessonSessions(list);
+
+        const target =
+          (preferredSessionId
+            ? list.find((s) => s.id === preferredSessionId)
+            : undefined) ?? pickCurrentSession(list);
+
+        if (target) {
+          setCreatedSession(target);
+          await loadSessionDetail(target.id);
+        } else {
+          setCreatedSession(null);
+          setSessionDetail(null);
+        }
+      } catch (err: unknown) {
+        setSessionError(errorMessage(err));
+      } finally {
+        setIsLoadingSessionData(false);
+      }
+    },
+    [lesson.id, loadSessionDetail],
+  );
+
+  useEffect(() => {
+    void loadLessonSessions();
+  }, [loadLessonSessions]);
+
+  const handleSelectExistingSession = async (sessionId: string) => {
+    const selected = lessonSessions.find((s) => s.id === sessionId) ?? null;
+    setCreatedSession(selected);
+    setSessionDetail(null);
+    setFeedbacks([]);
+    setFeedbackLoaded(false);
+    setBroadcastNotice("");
+
+    if (selected) {
+      setIsLoadingSessionData(true);
+      await loadSessionDetail(selected.id);
+      setIsLoadingSessionData(false);
+    }
+  };
 
   const handleCreateLiveSession = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -127,6 +233,7 @@ export function LivePracticeView({
       setCreatedSession(session);
       setFeedbacks([]);
       setFeedbackLoaded(false);
+      await loadLessonSessions(session.id);
     } catch (err: unknown) {
       setSessionError(errorMessage(err));
     } finally {
@@ -150,6 +257,7 @@ export function LivePracticeView({
         sessionStatus: updated.sessionStatus ?? updated.status ?? nextStatus,
         status: updated.status ?? updated.sessionStatus ?? nextStatus,
       }));
+      await loadSessionDetail(activeSessionId);
 
       if (nextStatus === "COMPLETED") {
         await handleLoadFeedbacks(activeSessionId);
@@ -237,6 +345,15 @@ export function LivePracticeView({
     setDraft("");
   };
 
+  const rooms = sessionDetail?.rooms ?? [];
+  const allParticipants = rooms.flatMap((room) =>
+    room.participants.map((participant) => ({
+      ...participant,
+      roomId: room.id,
+      roomName: room.name,
+    })),
+  );
+
   return (
     <main className="td-main td-main--course td-live-page">
       <nav className="td-breadcrumb" aria-label="Breadcrumb">
@@ -274,7 +391,7 @@ export function LivePracticeView({
         </button>
       </header>
 
-      {/* Live Session Controls: API-42 (Create), API-45 (Status), API-46 (Broadcast), API-48 (Feedbacks) */}
+      {/* Live Session Controls: API-42 (Create), API-43/44 (Load & Rooms), API-45 (Status), API-46 (Broadcast), API-48 (Feedbacks) */}
       <section
         className="td-card td-card--padded"
         style={{ marginBottom: 16 }}
@@ -318,7 +435,43 @@ export function LivePracticeView({
           >
             {isCreatingSession ? "Creating..." : "Create live session"}
           </button>
+
+          <button
+            type="button"
+            className="td-btn td-btn--outline"
+            disabled={isLoadingSessionData}
+            onClick={() =>
+              void loadLessonSessions(activeSessionId || undefined)
+            }
+          >
+            {isLoadingSessionData ? "Syncing..." : "Refresh sessions"}
+          </button>
         </form>
+
+        {/* API-43: Selector if the lesson has multiple sessions */}
+        {lessonSessions.length > 1 && (
+          <div style={{ marginTop: 12 }}>
+            <label style={{ display: "inline-grid", gap: 4 }}>
+              <span>
+                Existing sessions for this lesson ({lessonSessions.length})
+              </span>
+              <select
+                className="td-lesson-form__input"
+                value={activeSessionId}
+                onChange={(e) =>
+                  void handleSelectExistingSession(e.target.value)
+                }
+              >
+                {lessonSessions.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {new Date(s.scheduledTime).toLocaleString()} ·{" "}
+                    {getSummaryStatus(s)} ({s.id.slice(0, 8)})
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        )}
 
         {createdSession && (
           <div
@@ -346,7 +499,10 @@ export function LivePracticeView({
                 Session ID: <strong>{createdSession.id}</strong> · Status:{" "}
                 <strong>{sessionStatus}</strong> · Time:{" "}
                 <strong>
-                  {new Date(createdSession.scheduledTime).toLocaleString()}
+                  {new Date(
+                    sessionDetail?.scheduledTime ??
+                      createdSession.scheduledTime,
+                  ).toLocaleString()}
                 </strong>
               </p>
 
@@ -357,7 +513,7 @@ export function LivePracticeView({
                     type="button"
                     className="td-btn td-btn--primary"
                     disabled={isUpdatingStatus}
-                    onClick={() => handleChangeSessionStatus("ONGOING")}
+                    onClick={() => void handleChangeSessionStatus("ONGOING")}
                   >
                     {isUpdatingStatus ? "Starting..." : "Start session"}
                   </button>
@@ -367,7 +523,7 @@ export function LivePracticeView({
                     type="button"
                     className="td-btn td-btn--outline"
                     disabled={isUpdatingStatus}
-                    onClick={() => handleChangeSessionStatus("COMPLETED")}
+                    onClick={() => void handleChangeSessionStatus("COMPLETED")}
                   >
                     {isUpdatingStatus ? "Ending..." : "End session"}
                   </button>
@@ -376,12 +532,73 @@ export function LivePracticeView({
                   type="button"
                   className="td-btn td-btn--outline"
                   disabled={isLoadingFeedbacks}
-                  onClick={() => handleLoadFeedbacks()}
+                  onClick={() => void handleLoadFeedbacks()}
                 >
                   {isLoadingFeedbacks ? "Loading feedback..." : "View feedback"}
                 </button>
               </div>
             </div>
+
+            {/* API-44: Breakout rooms & participants from getLiveSessionDetail */}
+            {rooms.length > 0 && (
+              <div style={{ display: "grid", gap: 8 }}>
+                <strong>
+                  Breakout Rooms ({rooms.length}) · {allParticipants.length}{" "}
+                  participant
+                  {allParticipants.length === 1 ? "" : "s"}
+                </strong>
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+                    gap: 8,
+                  }}
+                >
+                  {rooms.map((room) => (
+                    <div
+                      key={room.id}
+                      style={{
+                        padding: "8px 12px",
+                        borderRadius: 8,
+                        background: "#f8fafc",
+                        border: "1px solid #e2e8f0",
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          fontSize: 13,
+                        }}
+                      >
+                        <strong>{room.name}</strong>
+                        <span>{room.participants.length} learners</span>
+                      </div>
+                      {room.participants.length === 0 ? (
+                        <p
+                          className="td-subtitle"
+                          style={{ margin: "4px 0 0", fontSize: 13 }}
+                        >
+                          No learners assigned yet
+                        </p>
+                      ) : (
+                        <ul
+                          style={{
+                            margin: "6px 0 0",
+                            paddingLeft: 18,
+                            fontSize: 13,
+                          }}
+                        >
+                          {room.participants.map((p) => (
+                            <li key={p.userId}>{p.fullName}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* API-46: Broadcast message to all breakout rooms */}
             {sessionStatus === "ONGOING" && (
@@ -498,7 +715,9 @@ export function LivePracticeView({
           <div className="td-live-stage__topbar">
             <span>Meeting room</span>
             <span className="td-live-participant-count">
-              3 participants (demo)
+              {allParticipants.length > 0
+                ? `${allParticipants.length + 1} participants`
+                : "3 participants (demo)"}
             </span>
           </div>
 
@@ -514,17 +733,40 @@ export function LivePracticeView({
               </span>
             </article>
 
-            <article className="td-live-video-tile">
-              <div className="td-live-avatar">A</div>
-              <strong>Alex Nguyen</strong>
-              <span className="td-live-name-tag">Participant demo</span>
-            </article>
+            {allParticipants.length > 0 ? (
+              allParticipants.map((participant, index) => (
+                <article
+                  className="td-live-video-tile"
+                  key={`${participant.roomId}-${participant.userId}`}
+                >
+                  <div
+                    className={`td-live-avatar ${
+                      index % 2 === 1 ? "td-live-avatar--purple" : ""
+                    }`}
+                  >
+                    {participant.fullName.trim().charAt(0).toUpperCase() || "L"}
+                  </div>
+                  <strong>{participant.fullName}</strong>
+                  <span className="td-live-name-tag">
+                    {participant.roomName}
+                  </span>
+                </article>
+              ))
+            ) : (
+              <>
+                <article className="td-live-video-tile">
+                  <div className="td-live-avatar">A</div>
+                  <strong>Alex Nguyen</strong>
+                  <span className="td-live-name-tag">Participant demo</span>
+                </article>
 
-            <article className="td-live-video-tile">
-              <div className="td-live-avatar td-live-avatar--purple">M</div>
-              <strong>Minh Tran</strong>
-              <span className="td-live-name-tag">Participant demo</span>
-            </article>
+                <article className="td-live-video-tile">
+                  <div className="td-live-avatar td-live-avatar--purple">M</div>
+                  <strong>Minh Tran</strong>
+                  <span className="td-live-name-tag">Participant demo</span>
+                </article>
+              </>
+            )}
           </div>
 
           <div className="td-live-controls">

@@ -108,7 +108,6 @@ export function QnaReportView({
     setReplyError("");
   };
 
-  // Chỉ bật nút Report cho các câu hỏi Q&A thật từ backend (có UUID hợp lệ)
   const canReportSelected =
     Boolean(selectedItem) &&
     selectedItem.kind === "question" &&
@@ -118,7 +117,7 @@ export function QnaReportView({
     <main className="td-main td-main--course td-qna-page">
       <header className="td-qna-page__heading">
         <div>
-          <h1 className="td-h1">Q&A / Report</h1>
+          <h1 className="td-h1">Q&amp;A / Report</h1>
           <p className="td-subtitle">
             Review student questions, respond to reports, and track resolution.
           </p>
@@ -213,7 +212,11 @@ export function QnaReportView({
             ))}
 
             {filteredItems.length === 0 && (
-              <p className="td-empty">No items match these filters.</p>
+              <p className="td-empty">
+                {items.length === 0
+                  ? "No student Q&A threads across your lessons yet."
+                  : "No items match these filters."}
+              </p>
             )}
           </div>
         </section>
@@ -292,7 +295,30 @@ export function QnaReportView({
                     <article className="td-qna-reply" key={reply.id}>
                       <div className="td-qna-reply__header">
                         <strong>{reply.author}</strong>
-                        <time>{formatDate(reply.createdAt)}</time>
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 8,
+                          }}
+                        >
+                          <time>{formatDate(reply.createdAt)}</time>
+                          {UUID_REGEX.test(reply.id) && (
+                            <button
+                              type="button"
+                              className="td-forum-text-action td-forum-text-action--danger"
+                              onClick={() =>
+                                setReportingTarget({
+                                  type: "QNA",
+                                  id: reply.id,
+                                  preview: reply.message,
+                                })
+                              }
+                            >
+                              Report
+                            </button>
+                          )}
+                        </div>
                       </div>
                       <p>{reply.message}</p>
 

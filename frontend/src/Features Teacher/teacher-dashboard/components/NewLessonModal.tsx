@@ -174,12 +174,14 @@ export function NewLessonModal({
               disabled={isSaving}
               onChange={(event) => setType(event.target.value as LessonType)}
             >
-              <option value="video">Video</option>
               <option value="document">Document</option>
-              <option value="quiz">Quiz</option>
-              <option value="assignment">Assignment</option>
+              <option value="video">Video</option>
               <option value="live">Live practice</option>
             </select>
+            <span className="td-lesson-form__hint">
+              To add a Quiz or File Assignment, open this lesson after creating
+              it.
+            </span>
           </label>
 
           <div className="td-lesson-form__time-grid">

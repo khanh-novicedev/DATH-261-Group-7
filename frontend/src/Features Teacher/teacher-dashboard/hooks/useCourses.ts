@@ -19,37 +19,15 @@ type ApiLessonType = "VIDEO" | "TEXT" | "LIVE_PRACTICE";
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-const LESSON_TYPE_STORAGE_KEY = "td_lesson_ui_types";
-
-function getStoredLessonTypes(): Record<string, Lesson["type"]> {
-  try {
-    return JSON.parse(localStorage.getItem(LESSON_TYPE_STORAGE_KEY) || "{}");
-  } catch {
-    return {};
-  }
-}
-
-function saveStoredLessonType(lessonId: string, type: Lesson["type"]) {
-  const current = getStoredLessonTypes();
-  current[lessonId] = type;
-  localStorage.setItem(LESSON_TYPE_STORAGE_KEY, JSON.stringify(current));
-}
-
-function fromApiLessonType(
-  type: ApiLessonType,
-  lessonId?: string,
-): Lesson["type"] {
-  if (lessonId) {
-    const saved = getStoredLessonTypes()[lessonId];
-    if (saved) return saved;
-  }
+function fromApiLessonType(type: ApiLessonType): Lesson["type"] {
   switch (type) {
     case "VIDEO":
       return "video";
-    case "TEXT":
-      return "document";
     case "LIVE_PRACTICE":
       return "live";
+    case "TEXT":
+    default:
+      return "document";
   }
 }
 
@@ -137,7 +115,7 @@ export function useCourses(initial: Course[] = []) {
           lessons: (details.lessons ?? []).map((lesson) => ({
             id: lesson.id,
             title: lesson.title,
-            type: fromApiLessonType(lesson.type, lesson.id),
+            type: fromApiLessonType(lesson.type),
             detail: `Lesson ${lesson.sequenceNumber}`,
             fileUrl: lesson.contentUrl ?? undefined,
             status: "not-started",
@@ -182,8 +160,7 @@ export function useCourses(initial: Course[] = []) {
 
       const savedLessons: Lesson[] = (response.data.lessons ?? []).map((l) => {
         const meta = localMetaBySeq.get(l.sequenceNumber);
-        const resolvedType = meta?.type ?? fromApiLessonType(l.type, l.id);
-        saveStoredLessonType(l.id, resolvedType);
+        const resolvedType = fromApiLessonType(l.type);
 
         return {
           id: l.id,
@@ -273,7 +250,7 @@ export function useCourses(initial: Course[] = []) {
         lessons: (created.lessons || []).map((l) => ({
           id: l.id,
           title: l.title,
-          type: fromApiLessonType(l.type, l.id),
+          type: fromApiLessonType(l.type),
           detail: `Lesson ${l.sequenceNumber}`,
           status: "not-started",
         })),

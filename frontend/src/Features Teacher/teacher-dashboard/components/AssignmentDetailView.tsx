@@ -15,6 +15,7 @@ interface AssignmentDetailViewProps {
   course: Course;
   lesson: Lesson;
   initialAssignment?: AssignmentDto;
+  onBackToCourse: () => void;
   onBack: () => void;
   onGoToCourses: () => void;
 }
@@ -23,6 +24,7 @@ export function AssignmentDetailView({
   course,
   lesson,
   initialAssignment,
+  onBackToCourse,
   onBack,
   onGoToCourses,
 }: AssignmentDetailViewProps) {
@@ -115,7 +117,6 @@ export function AssignmentDetailView({
     }
   };
 
-  // Fallback mock khi mở lesson assignment chưa gắn assignmentId từ backend
   const accessibleIds = lesson.accessibleClassIds?.length
     ? lesson.accessibleClassIds
     : ["all"];
@@ -181,8 +182,16 @@ export function AssignmentDetailView({
           My Courses
         </button>
         <ChevronRightIcon size={14} className="td-breadcrumb__sep" />
-        <button type="button" className="td-breadcrumb__link" onClick={onBack}>
+        <button
+          type="button"
+          className="td-breadcrumb__link"
+          onClick={onBackToCourse}
+        >
           {course.title}
+        </button>
+        <ChevronRightIcon size={14} className="td-breadcrumb__sep" />
+        <button type="button" className="td-breadcrumb__link" onClick={onBack}>
+          {lesson.title}
         </button>
         <ChevronRightIcon size={14} className="td-breadcrumb__sep" />
         <span className="td-breadcrumb__current">{displayTitle}</span>
@@ -194,8 +203,18 @@ export function AssignmentDetailView({
             {initialAssignment?.type === "QUIZ" ? "Quiz" : "Assignment"}
           </span>
           <h1 className="td-h1">{displayTitle}</h1>
-          <p className="td-subtitle">{course.title}</p>
+          <p className="td-subtitle">
+            {course.title} · Lesson: {lesson.title}
+          </p>
         </div>
+
+        <button
+          type="button"
+          className="td-btn td-btn--outline"
+          onClick={onBack}
+        >
+          ← Back to lesson
+        </button>
       </div>
 
       <div className="td-assignment-layout">
@@ -245,7 +264,7 @@ export function AssignmentDetailView({
         <section className="td-card td-assignment-students">
           <div className="td-assignment-students__header">
             <div>
-              <h2 className="td-h3">Student submissions & grading</h2>
+              <h2 className="td-h3">Student submissions &amp; grading</h2>
               <p className="td-subtitle">
                 {assignmentId
                   ? `${submissions.length} submission${submissions.length === 1 ? "" : "s"}`

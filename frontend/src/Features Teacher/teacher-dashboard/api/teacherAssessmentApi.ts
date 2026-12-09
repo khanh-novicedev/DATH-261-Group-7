@@ -19,7 +19,7 @@ export interface GradeSubmissionPayload {
   feedback?: string;
 }
 
-// API-30 (hỗ trợ lấy danh sách submission để chấm điểm)
+// API-30: GET /api/assignments/{assignmentId}/submissions
 export function getLatestSubmissionsApi(
   assignmentId: string,
   instructorId: string,
@@ -33,14 +33,14 @@ export function getLatestSubmissionsApi(
   );
 }
 
-// API-31: PATCH /api/submissions/{submissionId}/grade?instructorId=...
+// API-31: PUT /api/submissions/{submissionId}/grade
 export function gradeSubmissionApi(
   submissionId: string,
   instructorId: string,
   payload: GradeSubmissionPayload,
 ): Promise<TeacherSubmissionDto> {
   return unwrap(
-    apiClient.patch(`/submissions/${submissionId}/grade`, payload, {
+    apiClient.put(`/submissions/${submissionId}/grade`, payload, {
       params: { instructorId },
     }),
   );

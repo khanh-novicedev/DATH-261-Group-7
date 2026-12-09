@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { errorMessage } from "@shared/api";
+import { useEffect, useState } from "react";
+import { errorMessage, type AssignmentDto } from "@shared/api";
 import { useAuth } from "@shared/context";
 import { createAssignmentApi } from "../api/assignmentApi";
 import { ChevronRightIcon } from "./Icons";
@@ -12,11 +12,58 @@ import type {
   QuizQuestionType,
 } from "../types/course";
 
+export interface StoredInstructorQuiz {
+  assignmentId?: string;
+  lessonId: string;
+  title: string;
+  passScore: number;
+  deadline: string;
+  durationMinutes: number;
+  questions: QuizQuestion[];
+  updatedAt: string;
+}
+
+const QUIZ_STORAGE_KEY = "td_instructor_quizzes_v1";
+
+function readQuizStore(): Record<string, StoredInstructorQuiz> {
+  try {
+    return JSON.parse(localStorage.getItem(QUIZ_STORAGE_KEY) || "{}");
+  } catch {
+    return {};
+  }
+}
+
+export function getStoredInstructorQuiz(
+  assignmentId?: string,
+  lessonId?: string,
+): StoredInstructorQuiz | undefined {
+  const store = readQuizStore();
+  if (assignmentId && store[`assignment:${assignmentId}`]) {
+    return store[`assignment:${assignmentId}`];
+  }
+  if (lessonId && store[`lesson:${lessonId}`]) {
+    return store[`lesson:${lessonId}`];
+  }
+  return undefined;
+}
+
+function saveStoredInstructorQuiz(entry: StoredInstructorQuiz) {
+  const store = readQuizStore();
+  if (entry.assignmentId) {
+    store[`assignment:${entry.assignmentId}`] = entry;
+  }
+  store[`lesson:${entry.lessonId}`] = entry;
+  localStorage.setItem(QUIZ_STORAGE_KEY, JSON.stringify(store));
+}
+
 interface QuizBuilderViewProps {
   course: Course;
   lesson: Lesson;
+  initialAssignment?: AssignmentDto;
   quizData: QuizData;
   onChange: (data: QuizData) => void;
+  onQuizSaved?: (assignment: AssignmentDto) => void;
+  onBackToCourse: () => void;
   onBack: () => void;
   onGoToCourses: () => void;
 }
@@ -31,25 +78,86 @@ const makeOption = (): QuizOption => ({
 export function QuizBuilderView({
   course,
   lesson,
+  initialAssignment,
   quizData,
   onChange,
+  onQuizSaved,
+  onBackToCourse,
   onBack,
   onGoToCourses,
 }: QuizBuilderViewProps) {
+  const { user } = useAuth();
+  const cachedQuiz = getStoredInstructorQuiz(initialAssignment?.id, lesson.id);
+
+  const [quizTitle, setQuizTitle] = useState(
+    initialAssignment?.title ?? cachedQuiz?.title ?? `${lesson.title} Quiz`,
+  );
+  const [passScore, setPassScore] = useState(
+    initialAssignment?.passScore ?? cachedQuiz?.passScore ?? 1,
+  );
+  const [deadline, setDeadline] = useState(
+    initialAssignment?.deadline
+      ? initialAssignment.deadline.slice(0, 16)
+      : (cachedQuiz?.deadline ?? ""),
+  );
   const [selectedQuestionId, setSelectedQuestionId] = useState<string | null>(
-    quizData.questions[0]?.id ?? null,
+    () => cachedQuiz?.questions[0]?.id ?? quizData.questions[0]?.id ?? null,
   );
   const [error, setError] = useState("");
-
-  const { user } = useAuth();
-  const [passScore, setPassScore] = useState(1);
-  const [deadline, setDeadline] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitSuccess, setSubmitSuccess] = useState("");
+
+  // Khôi phục danh sách câu hỏi đã lưu của Quiz khi mở lại
+  useEffect(() => {
+    const stored = getStoredInstructorQuiz(initialAssignment?.id, lesson.id);
+    if (
+      stored &&
+      stored.questions.length > 0 &&
+      quizData.questions.length === 0
+    ) {
+      onChange({
+        durationMinutes: stored.durationMinutes || quizData.durationMinutes,
+        questions: stored.questions,
+      });
+      setSelectedQuestionId(stored.questions[0]?.id ?? null);
+    }
+  }, [initialAssignment?.id, lesson.id]);
+
+  const questions = quizData.questions;
+
+  const selectedQuestion =
+    questions.find((question) => question.id === selectedQuestionId) ??
+    questions[0];
+
+  const questionNumber = selectedQuestion
+    ? questions.findIndex((question) => question.id === selectedQuestion.id) + 1
+    : 0;
+
+  const persistDraftLocally = (
+    nextQuestions: QuizQuestion[],
+    nextDuration = quizData.durationMinutes,
+    assignmentId = initialAssignment?.id,
+  ) => {
+    saveStoredInstructorQuiz({
+      assignmentId,
+      lessonId: lesson.id,
+      title: quizTitle.trim() || `${lesson.title} Quiz`,
+      passScore,
+      deadline,
+      durationMinutes: nextDuration,
+      questions: nextQuestions,
+      updatedAt: new Date().toISOString(),
+    });
+  };
 
   const handlePublishQuiz = async () => {
     if (!user?.id) {
       setError("Missing instructor session. Please log in again.");
+      return;
+    }
+
+    if (!quizTitle.trim()) {
+      setError("Please enter a quiz title.");
       return;
     }
 
@@ -64,8 +172,8 @@ export function QuizBuilderView({
     setSubmitSuccess("");
 
     try {
-      await createAssignmentApi(lesson.id, user.id, {
-        title: lesson.title,
+      const created = await createAssignmentApi(lesson.id, user.id, {
+        title: quizTitle.trim(),
         type: "QUIZ",
         instructions: lesson.description || undefined,
         passScore,
@@ -82,7 +190,11 @@ export function QuizBuilderView({
         })),
       });
 
-      setSubmitSuccess("Quiz saved to server!");
+      persistDraftLocally(savedQuestions, quizData.durationMinutes, created.id);
+      onQuizSaved?.(created);
+      setSubmitSuccess(
+        `Quiz "${created.title}" saved (${savedQuestions.length} question${savedQuestions.length === 1 ? "" : "s"}).`,
+      );
     } catch (err: unknown) {
       setError(errorMessage(err));
     } finally {
@@ -90,23 +202,15 @@ export function QuizBuilderView({
     }
   };
 
-  const questions = quizData.questions;
-
-  const selectedQuestion =
-    questions.find((question) => question.id === selectedQuestionId) ??
-    questions[0];
-
-  const questionNumber = selectedQuestion
-    ? questions.findIndex((question) => question.id === selectedQuestion.id) + 1
-    : 0;
-
   const changeQuestion = (updatedQuestion: QuizQuestion) => {
+    const nextQuestions = questions.map((question) =>
+      question.id === updatedQuestion.id ? updatedQuestion : question,
+    );
     onChange({
       ...quizData,
-      questions: questions.map((question) =>
-        question.id === updatedQuestion.id ? updatedQuestion : question,
-      ),
+      questions: nextQuestions,
     });
+    persistDraftLocally(nextQuestions);
   };
 
   const addQuestion = () => {
@@ -119,9 +223,10 @@ export function QuizBuilderView({
       saved: false,
     };
 
+    const nextQuestions = [...questions, question];
     onChange({
       ...quizData,
-      questions: [...questions, question],
+      questions: nextQuestions,
     });
 
     setSelectedQuestionId(question.id);
@@ -257,6 +362,7 @@ export function QuizBuilderView({
       ...quizData,
       questions: remaining,
     });
+    persistDraftLocally(remaining);
 
     setSelectedQuestionId(
       remaining[Math.min(currentIndex, remaining.length - 1)]?.id ?? null,
@@ -287,18 +393,56 @@ export function QuizBuilderView({
           My Courses
         </button>
         <ChevronRightIcon size={14} className="td-breadcrumb__sep" />
-        <button type="button" className="td-breadcrumb__link" onClick={onBack}>
+        <button
+          type="button"
+          className="td-breadcrumb__link"
+          onClick={onBackToCourse}
+        >
           {course.title}
         </button>
         <ChevronRightIcon size={14} className="td-breadcrumb__sep" />
-        <span className="td-breadcrumb__current">{lesson.title}</span>
+        <button type="button" className="td-breadcrumb__link" onClick={onBack}>
+          {lesson.title}
+        </button>
+        <ChevronRightIcon size={14} className="td-breadcrumb__sep" />
+        <span className="td-breadcrumb__current">{quizTitle}</span>
       </nav>
 
       <div className="td-quiz-top">
         <section className="td-quiz-title-card">
-          <span className="td-lesson-detail__type">Quiz builder</span>
-          <h1 className="td-h1">{lesson.title}</h1>
-          <p className="td-subtitle">{course.title}</p>
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              gap: 12,
+            }}
+          >
+            <span className="td-lesson-detail__type">Quiz builder</span>
+            <button
+              type="button"
+              className="td-btn td-btn--outline"
+              onClick={onBack}
+            >
+              ← Back to lesson
+            </button>
+          </div>
+
+          <h1 className="td-h1">{quizTitle || lesson.title}</h1>
+          <p className="td-subtitle">
+            {course.title} · Lesson: {lesson.title}
+          </p>
+
+          <label style={{ display: "grid", gap: 4, marginTop: 10 }}>
+            <span style={{ fontSize: 13 }}>Quiz title *</span>
+            <input
+              type="text"
+              className="td-lesson-form__input"
+              value={quizTitle}
+              onChange={(e) => setQuizTitle(e.target.value)}
+              placeholder="e.g. Linked List Checkpoint Quiz"
+            />
+          </label>
 
           <label className="td-quiz-duration">
             <span>Time duration</span>
@@ -308,35 +452,22 @@ export function QuizBuilderView({
                 min={1}
                 max={600}
                 value={quizData.durationMinutes}
-                onChange={(event) =>
+                onChange={(event) => {
+                  const nextDuration = Math.max(
+                    1,
+                    Number(event.target.value) || 1,
+                  );
                   onChange({
                     ...quizData,
-                    durationMinutes: Math.max(
-                      1,
-                      Number(event.target.value) || 1,
-                    ),
-                  })
-                }
+                    durationMinutes: nextDuration,
+                  });
+                  persistDraftLocally(questions, nextDuration);
+                }}
                 aria-label="Quiz duration in minutes"
               />
               <span>minutes</span>
             </div>
           </label>
-
-          <div className="td-quiz-time-window">
-            <span>
-              Opens:{" "}
-              {lesson.openAt
-                ? new Date(lesson.openAt).toLocaleString()
-                : "Not set"}
-            </span>
-            <span>
-              Closes:{" "}
-              {lesson.closeAt
-                ? new Date(lesson.closeAt).toLocaleString()
-                : "Not set"}
-            </span>
-          </div>
 
           <div
             style={{
@@ -436,17 +567,22 @@ export function QuizBuilderView({
       <section className="td-card td-quiz-editor">
         {!selectedQuestion ? (
           <div className="td-quiz-empty">
-            <h2 className="td-h3">Start building your quiz</h2>
+            <h2 className="td-h3">
+              {initialAssignment
+                ? "No locally cached questions for this quiz"
+                : "Start building your quiz"}
+            </h2>
             <p className="td-subtitle">
-              Add a question, enter its answer options, and mark the correct
-              answer.
+              {initialAssignment
+                ? "This quiz was created in another session. Add questions below to save a new version."
+                : "Add a question, enter its answer options, and mark the correct answer."}
             </p>
             <button
               type="button"
               className="td-btn td-btn--primary"
               onClick={addQuestion}
             >
-              + Add your first question
+              + Add question
             </button>
           </div>
         ) : (

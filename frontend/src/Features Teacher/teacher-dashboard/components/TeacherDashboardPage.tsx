@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { errorMessage, getLessonQna, replyQuestion } from "@shared/api";
 import type { AssignmentDto } from "@shared/api";
 import { useAuth } from "@shared/context";
@@ -14,6 +14,8 @@ import type {
   NewLessonInput,
   QuizData,
   TeacherCourseStatus,
+  QnaReply,
+  QnaReportItem,
 } from "../types/course";
 import { AppHeader } from "./AppHeader";
 import { CoursePageView } from "./CoursePageView";
@@ -27,9 +29,6 @@ import { LessonDetailView } from "./LessonDetailView";
 import { NewLessonModal } from "./NewLessonModal";
 import { LivePracticeView } from "./LivePracticeView";
 import { QnaReportView } from "./QnAReportView";
-
-import { MOCK_QA_REPORTS } from "../api/mockQaReports";
-import type { QnaReply, QnaReportItem } from "../types/course";
 import "../assets/teacherDashboard.css";
 
 type View =
@@ -123,10 +122,16 @@ export function TeacherDashboardPage() {
   const location = useLocation();
   const [selectedAssignment, setSelectedAssignment] =
     useState<AssignmentDto | null>(null);
+  const [quizBuilderState, setQuizBuilderState] = useState<{
+    open: boolean;
+    assignment?: AssignmentDto;
+  }>({ open: false });
 
   const view = getViewFromPath(location.pathname);
 
   const setView = (nextView: View) => {
+    setSelectedAssignment(null);
+    setQuizBuilderState({ open: false });
     navigate(getPathFromView(nextView));
   };
 
@@ -161,6 +166,7 @@ export function TeacherDashboardPage() {
   const [quizDataByLesson, setQuizDataByLesson] = useState<
     Record<string, QuizData>
   >({});
+
   const course =
     view.name === "course" || view.name === "forum" || view.name === "lesson"
       ? courses.find((c) => c.id === view.courseId)
@@ -196,9 +202,9 @@ export function TeacherDashboardPage() {
       return;
     }
 
-    await addCourse(input);
+    const created = await addCourse(input);
     setCreating(false);
-    setView({ name: "courses" });
+    setView({ name: "course", courseId: created.id });
   };
 
   const handleOpenCourse = (courseId: string) => {
@@ -247,7 +253,6 @@ export function TeacherDashboardPage() {
       previous.includes(courseId) ? previous : [...previous, courseId],
     );
 
-    // Seed example questions once so the forum can be tested.
     setForumQuestions((previous) => {
       if (previous.some((q) => q.courseId === courseId)) {
         return previous;
@@ -410,21 +415,38 @@ export function TeacherDashboardPage() {
     );
   };
 
-  const [qaItems, setQaItems] = useState<QnaReportItem[]>(MOCK_QA_REPORTS);
+  // Không dùng mock data cho Q&A / Report
+  const [qaItems, setQaItems] = useState<QnaReportItem[]>([]);
 
-  // Chỉ nạp Q&A thật khi đang mở trang Q&A / Report
-  useEffect(() => {
-    if (view.name !== "qa-reports") return;
+  const refreshRealQnaItems = useCallback(async () => {
+    if (courses.length === 0) {
+      setQaItems([]);
+      return;
+    }
 
-    const realLessons = courses.flatMap((c) =>
+    const hydratedCourses = await Promise.all(
+      courses.map(async (c) => {
+        if (c.lessons.length > 0 || !UUID_REGEX.test(c.id)) return c;
+        try {
+          return await loadCourseDetails(c.id);
+        } catch {
+          return c;
+        }
+      }),
+    );
+
+    const realLessons = hydratedCourses.flatMap((c) =>
       c.lessons
         .filter((l) => UUID_REGEX.test(l.id))
         .map((l) => ({ course: c, lesson: l })),
     );
-    if (realLessons.length === 0) return;
 
-    let active = true;
-    void Promise.all(
+    if (realLessons.length === 0) {
+      setQaItems([]);
+      return;
+    }
+
+    const nested = await Promise.all(
       realLessons.map(async ({ course: c, lesson: l }) => {
         try {
           const threads = await getLessonQna(l.id);
@@ -456,58 +478,30 @@ export function TeacherDashboardPage() {
           return [];
         }
       }),
-    ).then((nested) => {
-      if (!active) return;
-      const realItems = nested.flat();
-      if (realItems.length === 0) return;
+    );
 
-      setQaItems((previous) => {
-        const mockOnly = previous.filter((item) => !UUID_REGEX.test(item.id));
-        return [...realItems, ...mockOnly];
-      });
-    });
+    setQaItems(nested.flat());
+  }, [courses, loadCourseDetails]);
 
-    return () => {
-      active = false;
-    };
-  }, [view.name, courses]);
+  useEffect(() => {
+    if (view.name !== "qa-reports") return;
+    void refreshRealQnaItems();
+  }, [view.name, refreshRealQnaItems]);
 
-  // API-35: POST /api/qna/{qnaId}/replies (áp dụng cho Instructor)
+  // API-35: POST /api/qna/{qnaId}/replies
   const handleQnaReply = async (
     itemId: string,
     message: string,
     file: File | null,
   ) => {
-    if (UUID_REGEX.test(itemId)) {
-      const created = await replyQuestion(itemId, message);
-      const reply: QnaReply = {
-        id: created.id,
-        author: created.author.fullName || currentUserName,
-        message: created.content,
-        createdAt: created.createdAt,
-        fileName: file?.name,
-        fileUrl: file ? URL.createObjectURL(file) : undefined,
-      };
+    if (!UUID_REGEX.test(itemId)) return;
 
-      setQaItems((previous) =>
-        previous.map((item) =>
-          item.id === itemId
-            ? {
-                ...item,
-                status: "resolved",
-                replies: [...item.replies, reply],
-              }
-            : item,
-        ),
-      );
-      return;
-    }
-
+    const created = await replyQuestion(itemId, message);
     const reply: QnaReply = {
-      id: makeId(),
-      author: currentUserName,
-      message,
-      createdAt: new Date().toISOString(),
+      id: created.id,
+      author: created.author.fullName || currentUserName,
+      message: created.content,
+      createdAt: created.createdAt,
       fileName: file?.name,
       fileUrl: file ? URL.createObjectURL(file) : undefined,
     };
@@ -515,7 +509,11 @@ export function TeacherDashboardPage() {
     setQaItems((previous) =>
       previous.map((item) =>
         item.id === itemId
-          ? { ...item, replies: [...item.replies, reply] }
+          ? {
+              ...item,
+              status: "resolved",
+              replies: [...item.replies, reply],
+            }
           : item,
       ),
     );
@@ -533,6 +531,10 @@ export function TeacherDashboardPage() {
       ),
     );
   };
+
+  const quizKey = selectedLesson
+    ? `${selectedLesson.id}:${quizBuilderState.assignment?.id ?? "new"}`
+    : "";
 
   return (
     <div className="td-root">
@@ -568,6 +570,9 @@ export function TeacherDashboardPage() {
             course={course}
             lesson={selectedLesson}
             initialAssignment={selectedAssignment ?? undefined}
+            onBackToCourse={() =>
+              setView({ name: "course", courseId: course.id })
+            }
             onBack={() => {
               if (selectedAssignment) {
                 setSelectedAssignment(null);
@@ -577,12 +582,13 @@ export function TeacherDashboardPage() {
             }}
             onGoToCourses={goToCourses}
           />
-        ) : selectedLesson.type === "quiz" ? (
+        ) : quizBuilderState.open || selectedLesson.type === "quiz" ? (
           <QuizBuilderView
             course={course}
             lesson={selectedLesson}
+            initialAssignment={quizBuilderState.assignment}
             quizData={
-              quizDataByLesson[selectedLesson.id] ?? {
+              quizDataByLesson[quizKey] ?? {
                 durationMinutes: 30,
                 questions: [],
               }
@@ -590,10 +596,22 @@ export function TeacherDashboardPage() {
             onChange={(data) =>
               setQuizDataByLesson((previous) => ({
                 ...previous,
-                [selectedLesson.id]: data,
+                [quizKey]: data,
               }))
             }
-            onBack={() => setView({ name: "course", courseId: course.id })}
+            onQuizSaved={(created) =>
+              setQuizBuilderState({ open: true, assignment: created })
+            }
+            onBackToCourse={() =>
+              setView({ name: "course", courseId: course.id })
+            }
+            onBack={() => {
+              if (quizBuilderState.open) {
+                setQuizBuilderState({ open: false });
+              } else {
+                setView({ name: "course", courseId: course.id });
+              }
+            }}
             onGoToCourses={goToCourses}
           />
         ) : selectedLesson.type === "live" ? (
@@ -608,10 +626,18 @@ export function TeacherDashboardPage() {
             course={course}
             lesson={selectedLesson}
             onSelectAssignment={(item) => setSelectedAssignment(item)}
+            onOpenQuizBuilder={(quizAssignment) =>
+              setQuizBuilderState({ open: true, assignment: quizAssignment })
+            }
+            onQnaMutated={() => void refreshRealQnaItems()}
             onBack={() => setView({ name: "course", courseId: course.id })}
             onGoToCourses={goToCourses}
           />
         )
+      ) : view.name === "lesson" && isLoadingCourses ? (
+        <main className="td-main td-main--course">
+          <p className="td-subtitle">Loading lesson...</p>
+        </main>
       ) : showCourse && course ? (
         <CoursePageView
           course={course}

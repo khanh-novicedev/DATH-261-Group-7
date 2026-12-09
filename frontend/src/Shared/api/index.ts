@@ -12,6 +12,8 @@ export {
   getLiveSessionDetail,
   getLiveSessionHistory,
   getSessionFeedbacks,
+  type LiveParticipantDto,
+  type LiveRoomDto,
   type LiveSessionDetailDto,
   type LiveSessionSummaryDto,
   type ParticipationLevel,
