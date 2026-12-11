@@ -70,8 +70,13 @@ const NOT_ENROLLED_CODES = ["NOT_ENROLLED", "ENROLMENT_NOT_FOUND"];
 
 export function getCourseProgress(
   courseId: string,
+  userId?: string,
 ): Promise<CourseProgressDto> {
-  return unwrap(apiClient.get(`/courses/${courseId}/progress`));
+  return unwrap(
+    apiClient.get(`/courses/${courseId}/progress`, {
+      params: userId ? { userId } : undefined,
+    }),
+  );
 }
 
 export async function findMyCourseProgress(

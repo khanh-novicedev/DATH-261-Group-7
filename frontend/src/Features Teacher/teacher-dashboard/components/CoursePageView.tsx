@@ -1,4 +1,9 @@
 import { useMemo, useState } from "react";
+import {
+  errorMessage,
+  getCourseProgress,
+  type CourseProgressDto,
+} from "@shared/api";
 import { BookIcon, ChevronRightIcon, UserIcon, UsersIcon } from "./Icons";
 import { LessonRow } from "./LessonRow";
 import type { Course, Lesson, TeacherCourseStatus } from "../types/course";
@@ -39,6 +44,33 @@ export function CoursePageView({
   onOpenForum,
 }: CoursePageViewProps) {
   const [query, setQuery] = useState("");
+  const [learnerIdInput, setLearnerIdInput] = useState("");
+  const [learnerProgress, setLearnerProgress] =
+    useState<CourseProgressDto | null>(null);
+  const [progressLoading, setProgressLoading] = useState(false);
+  const [progressError, setProgressError] = useState("");
+
+  const handleCheckLearnerProgress = async (
+    event: React.FormEvent<HTMLFormElement>,
+  ) => {
+    event.preventDefault();
+    const trimmed = learnerIdInput.trim();
+    if (!trimmed) {
+      setProgressError("Enter a learner user ID.");
+      return;
+    }
+    setProgressLoading(true);
+    setProgressError("");
+    setLearnerProgress(null);
+    try {
+      const progress = await getCourseProgress(course.id, trimmed);
+      setLearnerProgress(progress);
+    } catch (err: unknown) {
+      setProgressError(errorMessage(err));
+    } finally {
+      setProgressLoading(false);
+    }
+  };
 
   const lessonCount = course.lessons.length;
   const liveCount = course.lessons.filter((l) => l.type === "live").length;
@@ -131,9 +163,6 @@ export function CoursePageView({
           {actionError}
         </p>
       )}
-      <p className="td-course-preview-note">
-        Delete course is not connected yet (API-15).
-      </p>
 
       <div className="td-course-body">
         <section
@@ -215,6 +244,54 @@ export function CoursePageView({
             >
               {hasForum ? "Open forum" : "+ Create forum"}
             </button>
+          </section>
+
+          <section
+            className="td-card td-card--padded"
+            aria-labelledby="td-learner-progress"
+          >
+            <h2 id="td-learner-progress" className="td-h3">
+              Learner progress
+            </h2>
+            <p className="td-subtitle">
+              Look up a learner&apos;s progress in this course by user ID.
+            </p>
+            <form
+              onSubmit={(e) => void handleCheckLearnerProgress(e)}
+              style={{ display: "flex", flexDirection: "column", gap: 8 }}
+            >
+              <input
+                type="text"
+                className="td-search"
+                placeholder="Learner UUID..."
+                aria-label="Learner user ID"
+                value={learnerIdInput}
+                onChange={(e) => setLearnerIdInput(e.target.value)}
+              />
+              <button
+                type="submit"
+                className="td-btn td-btn--outline td-btn--block"
+                disabled={progressLoading}
+              >
+                {progressLoading ? "Checking..." : "Check progress"}
+              </button>
+            </form>
+            {progressError && (
+              <p className="td-course-action-error" role="alert" style={{ marginTop: 8 }}>
+                {progressError}
+              </p>
+            )}
+            {learnerProgress && (
+              <div style={{ marginTop: 10, fontSize: "0.9rem" }}>
+                <p className="td-stat">
+                  Status: <strong>{learnerProgress.completionStatus}</strong>
+                </p>
+                <p className="td-stat">
+                  Completed: <strong>{learnerProgress.completedLessons}</strong> /{" "}
+                  {learnerProgress.totalLessons} ({learnerProgress.progressPercent}%)
+                </p>
+              </div>
+            )}
           </section>
         </aside>
       </div>
