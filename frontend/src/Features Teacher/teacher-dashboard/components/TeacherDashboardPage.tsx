@@ -145,6 +145,8 @@ export function TeacherDashboardPage() {
     loadCourseDetails,
     updateCourse,
     changeCourseStatus,
+    removeCourse,
+    hideCourse,
     addLesson,
     updateLesson,
     deleteLesson,
@@ -225,10 +227,32 @@ export function TeacherDashboardPage() {
     }
   };
 
-  const handleDeleteCourse = () => {
-    setCourseActionError(
-      "Delete is not connected yet (API-15). No course was removed.",
+  const handleDeleteCourse = async (courseId: string) => {
+    const confirmed = window.confirm(
+      "Delete this course? This action cannot be undone.",
     );
+    if (!confirmed) return;
+
+    try {
+      setCourseActionError("");
+      const result = await removeCourse(courseId);
+      if (result.deleted) {
+        goToCourses();
+        return;
+      }
+      if (result.requiresHide) {
+        const shouldHide = window.confirm(
+          `${result.message ?? "This course has enrolled learners and cannot be deleted."} Hide it instead?`,
+        );
+        if (shouldHide) {
+          await hideCourse(courseId);
+        } else if (result.message) {
+          setCourseActionError(result.message);
+        }
+      }
+    } catch (error: unknown) {
+      setCourseActionError(errorMessage(error));
+    }
   };
 
   const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
@@ -643,7 +667,7 @@ export function TeacherDashboardPage() {
           course={course}
           onBack={goToCourses}
           onEditCourse={() => void handleEditCourse(course.id)}
-          onDeleteCourse={handleDeleteCourse}
+          onDeleteCourse={() => void handleDeleteCourse(course.id)}
           onChangeStatus={(status) =>
             void handleChangeCourseStatus(course.id, status)
           }

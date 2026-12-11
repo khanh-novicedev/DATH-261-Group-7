@@ -6,6 +6,7 @@ import {
   updateCourseStatus,
 } from "@shared/api";
 import { createCourseApi, updateCourseApi } from "../api/courseApi";
+import { deleteCourse } from "../../../Shared/api/courseApi";
 import { useAuth } from "@shared/context";
 import type {
   Course,
@@ -188,6 +189,47 @@ export function useCourses(initial: Course[] = []) {
     [courses],
   );
 
+  const removeCourse = async (
+    courseId: string,
+  ): Promise<{
+    deleted: boolean;
+    requiresHide?: boolean;
+    message?: string;
+  }> => {
+    try {
+      await deleteCourse(courseId);
+      setCourses((prev) => prev.filter((c) => c.id !== courseId));
+      return { deleted: true };
+    } catch (err: any) {
+      const status = err?.response?.status ?? err?.status;
+      const backendMessage =
+        err?.response?.data?.message ??
+        err?.message ??
+        "Cannot delete course with existing enrolments.";
+
+      // Backend rejects deletion (typically 400 or 409) when students are enrolled
+      if (status === 400 || status === 409) {
+        return {
+          deleted: false,
+          requiresHide: true,
+          message: backendMessage,
+        };
+      }
+      throw err;
+    }
+  };
+
+  // Optional fallback action when requiresHide === true:
+  const hideCourse = async (courseId: string) => {
+    const updated = await updateCourseStatus(courseId, "HIDDEN");
+    setCourses((prev) =>
+      prev.map((c) =>
+        c.id === courseId ? { ...c, status: updated.status } : c,
+      ),
+    );
+    return updated;
+  };
+
   const addLesson = useCallback(
     async (courseId: string, lesson: Lesson) => {
       const targetCourse = courses.find((c) => c.id === courseId);
@@ -317,6 +359,8 @@ export function useCourses(initial: Course[] = []) {
     loadCourseDetails,
     updateCourse,
     changeCourseStatus,
+    removeCourse,
+    hideCourse,
     addLesson,
     updateLesson,
     deleteLesson,
