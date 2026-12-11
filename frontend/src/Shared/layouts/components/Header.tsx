@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { Bell, ChevronDown, LogOut, User as UserIcon } from 'lucide-react'
 import { Avatar } from '@shared/components'
@@ -18,6 +18,7 @@ export interface HeaderProps {
   navItems?: NavItem[]
   activeTab?: string
   onTabChange?: (tab: string) => void
+  notifications?: ReactNode
 }
 
 const isRouteActive = (pathname: string, item: NavItem) =>
@@ -25,7 +26,7 @@ const isRouteActive = (pathname: string, item: NavItem) =>
     (p) => pathname === p || pathname.startsWith(`${p}/`),
   )
 
-export function Header({ navItems: propNavItems, activeTab, onTabChange }: HeaderProps) {
+export function Header({ navItems: propNavItems, activeTab, onTabChange, notifications }: HeaderProps) {
   const { user, logout } = useAuth()
   const { pathname } = useLocation()
   const navigate = useNavigate()
@@ -131,15 +132,17 @@ export function Header({ navItems: propNavItems, activeTab, onTabChange }: Heade
 
         {/* Right: Actions & User Menu */}
         <div className="flex items-center gap-3">
-          {/* Notifications Bell */}
-          <button
-            type="button"
-            aria-label="Notifications"
-            className="relative flex h-9 w-9 items-center justify-center rounded-full text-slate-600 hover:text-slate-900 hover:bg-white/80 transition-colors cursor-pointer"
-          >
-            <Bell className="h-4.5 w-4.5" />
-            <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-red-500" />
-          </button>
+          {/* Learner pages pass a live bell; the other roles have no notifications API yet. */}
+          {notifications ?? (
+            <button
+              type="button"
+              aria-label="Notifications"
+              className="relative flex h-9 w-9 items-center justify-center rounded-full text-slate-600 hover:text-slate-900 hover:bg-white/80 transition-colors cursor-pointer"
+            >
+              <Bell className="h-4.5 w-4.5" />
+              <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-red-500" />
+            </button>
+          )}
 
           {/* User Profile Dropdown */}
           <div ref={menuRef} className="relative">

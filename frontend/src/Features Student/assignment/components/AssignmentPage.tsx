@@ -90,7 +90,13 @@ export function AssignmentPage() {
             ) : (
               <div className="flex items-center gap-3 rounded-lg border border-slate-200 px-3 py-2.5">
                 <FileText className="h-5 w-5 text-slate-700" />
-                <p className="flex-1 text-sm font-medium">{s.submission.fileName ?? 'Your file'}</p>
+                {s.submission.fileUrl ? (
+                  <a href={s.submission.fileUrl} target="_blank" rel="noreferrer" className="flex-1 text-sm font-medium hover:underline">
+                    {s.submission.fileName ?? 'Your file'}
+                  </a>
+                ) : (
+                  <p className="flex-1 text-sm font-medium">{s.submission.fileName ?? 'Your file'}</p>
+                )}
                 <span className="text-xs text-slate-500">Submitted</span>
               </div>
             )}

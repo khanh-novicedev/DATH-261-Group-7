@@ -10,6 +10,7 @@ import { AssignmentPage } from '@student/assignment'
 import { LiveRoomPage, SessionHistoryPage } from '@student/live-room'
 import { SessionFeedbackPage } from '@student/session-feedback'
 import { ForumPage } from '@student/forum'
+import { NotificationBell } from '@student/notifications'
 
 const studentNav: NavItem[] = [
   { label: 'Dashboard', to: '/student/dashboard' },
@@ -20,7 +21,7 @@ const studentNav: NavItem[] = [
 export function StudentRoutes() {
   return useRoutes([
     {
-      element: <MainLayout navItems={studentNav} />,
+      element: <MainLayout navItems={studentNav} notifications={<NotificationBell />} />,
       children: [
         { index: true, element: <Navigate to="dashboard" replace /> },
         { path: 'dashboard', element: <DashboardPage /> },

@@ -5,7 +5,7 @@ export interface FileAssignment {
   title: string
   instructions: string | null
   deadline: string | null
-  submitted: boolean
+  latestSubmission: Submission | null
 }
 
 export type SubmissionStatus = 'NOT_SUBMITTED' | 'SUBMITTED' | 'GRADED'

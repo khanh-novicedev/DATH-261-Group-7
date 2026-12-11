@@ -10,10 +10,17 @@ import {
 } from '@shared/api'
 import type { LessonAssignment, LessonDetail, LessonProgressUpdate } from '../types'
 
+async function liveSessionRoute(courseId: string, lessonId: string, isEnrolled: boolean): Promise<string | null> {
+  if (!isEnrolled) return null
+  // Until the backend serves API-43 this call fails; treat that as no open session.
+  const session = await findCurrentLiveSession(lessonId).catch(() => undefined)
+  return session ? `/student/live/${session.id}?courseId=${courseId}` : null
+}
+
 async function lessonRoute(courseId: string, lesson: LessonDto, isEnrolled: boolean) {
-  if (lesson.type !== 'LIVE_PRACTICE') return `/student/courses/${courseId}/lessons/${lesson.id}`
-  const session = isEnrolled ? await findCurrentLiveSession(lesson.id).catch(() => undefined) : undefined
-  return session ? `/student/live/${session.id}?courseId=${courseId}` : `/student/courses/${courseId}`
+  const lessonPage = `/student/courses/${courseId}/lessons/${lesson.id}`
+  if (lesson.type !== 'LIVE_PRACTICE') return lessonPage
+  return (await liveSessionRoute(courseId, lesson.id, isEnrolled)) ?? lessonPage
 }
 
 function toLessonAssignment(lessonId: string, assignment: AssignmentDto): LessonAssignment {
@@ -36,9 +43,10 @@ export async function getLesson(courseId: string, lessonId: string): Promise<Les
   const lesson = lessons[index]
   const next = lessons[index + 1]
   const isEnrolled = progress !== undefined
-  const [assignments, nextRoute] = await Promise.all([
+  const [assignments, nextRoute, liveRoute] = await Promise.all([
     isEnrolled ? getLessonAssignments(lesson.id) : [],
     next ? lessonRoute(courseId, next, isEnrolled) : null,
+    lesson.type === 'LIVE_PRACTICE' ? liveSessionRoute(courseId, lesson.id, isEnrolled) : null,
   ])
   return {
     id: lesson.id,
@@ -52,6 +60,7 @@ export async function getLesson(courseId: string, lessonId: string): Promise<Les
     isCompleted: progress?.lessons.some((p) => p.lessonId === lesson.id && p.isCompleted) ?? false,
     previousLessonId: lessons[index - 1]?.id ?? null,
     nextRoute,
+    liveRoute,
     assignments: assignments.map((a) => toLessonAssignment(lesson.id, a)),
   }
 }

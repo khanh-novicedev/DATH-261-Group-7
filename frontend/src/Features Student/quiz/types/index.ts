@@ -24,8 +24,8 @@ export interface Quiz {
   title: string
   deadline: string | null
   passScore: number | null
-  submitted: boolean
   questions: QuizQuestion[]
+  previousAttempt: QuizAttempt | null
 }
 
 export type QuizAnswers = Record<UUID, UUID>

@@ -1,8 +1,9 @@
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { Check, Play } from 'lucide-react'
+import { Check } from 'lucide-react'
 import { Banner, Breadcrumb, Button, Card, CardTitle } from '@shared/components'
 import { useLesson } from '../hooks/useLesson'
 import { CourseCompletedDialog } from './CourseCompletedDialog'
+import { LessonMedia } from './LessonMedia'
 import { QnaPanel } from './QnaPanel'
 
 export function LessonPage() {
@@ -26,13 +27,7 @@ export function LessonPage() {
       <div className="flex gap-6">
         <div className="flex flex-1 flex-col gap-3.5">
           <div className="flex h-[300px] items-center justify-center overflow-hidden rounded-xl bg-slate-900">
-            {lesson.contentUrl && lesson.type === 'VIDEO' ? (
-              <video src={lesson.contentUrl} controls className="h-full w-full" />
-            ) : (
-              <span className="flex h-14 w-14 items-center justify-center rounded-full bg-white">
-                <Play className="h-5 w-5 fill-slate-900 text-slate-900" />
-              </span>
-            )}
+            <LessonMedia lesson={lesson} />
           </div>
           <h1 className="text-xl font-semibold">
             Lesson {lesson.sequenceNumber} · {lesson.title}

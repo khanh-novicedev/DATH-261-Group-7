@@ -12,6 +12,7 @@ export interface LessonDetail {
   isCompleted: boolean
   previousLessonId: UUID | null
   nextRoute: string | null
+  liveRoute: string | null
   assignments: LessonAssignment[]
 }
 

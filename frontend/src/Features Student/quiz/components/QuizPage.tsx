@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { useParams, useSearchParams } from 'react-router-dom'
 import { Badge, Banner, Breadcrumb, Button, Card, CardTitle, Dialog, PageHeading, RadioOption } from '@shared/components'
 import { cn } from '@shared/utils'
 import { useQuizAttempt } from '../hooks/useQuizAttempt'
@@ -10,7 +10,6 @@ import { QuizResult } from './QuizResult'
 export function QuizPage() {
   const { assignmentId = '' } = useParams()
   const [searchParams] = useSearchParams()
-  const navigate = useNavigate()
   const a = useQuizAttempt(assignmentId, searchParams.get('lessonId'))
   const [confirmOpen, setConfirmOpen] = useState(false)
   const { quiz, question, index, total } = a
@@ -38,12 +37,6 @@ export function QuizPage() {
       {a.submitError && <Banner tone="danger">{a.submitError}</Banner>}
       {a.phase === 'intro' && <QuizIntro quiz={quiz} onStart={a.start} />}
       {a.phase === 'done' && a.attempt && <QuizResult attempt={a.attempt} />}
-      {a.phase === 'taken' && (
-        <Card className="mx-auto flex max-w-[560px] flex-col items-center gap-4 p-8 text-center">
-          <p className="text-sm text-slate-600">You have already taken this quiz. It can only be taken once.</p>
-          <Button onClick={() => navigate('/student/courses')}>Back to My Courses</Button>
-        </Card>
-      )}
 
       {a.phase === 'running' && question && (
         <div className="flex gap-6">
