@@ -1,11 +1,11 @@
 import { useState, useMemo, useEffect, useCallback } from 'react';
 import axios from 'axios';
 import { Course, CourseMetricsData, LessonType } from '../types';
-import { CourseStatus } from '@shared/types'
+import { CourseStatus } from '@shared/types';
 // import { initialMetrics } from '../api/mockData';
-import { updateCourseStatus } from '@shared/api/courseApi';
-import { getCatalog, getCourse, CatalogQuery } from '@shared/api/courseApi';
-import type { CourseCatalogItem } from '@shared/api/types';
+import { updateCourseStatus, getCatalog, getCourse, CatalogQuery } from '@shared/api/courseApi';
+import { getCourseMetrics, errorMessage } from '@shared/api';
+import type { CourseCatalogItem, CourseMetricsItem } from '@shared/api/types';
 
 
 function mapCatalogItemToCourse(item: CourseCatalogItem): Course {
@@ -51,6 +51,8 @@ export const useCourseManagement = () => {
   
   // Metrics
   const [totalElements, setTotalElements] = useState(0);
+  const [courseMetricsList, setCourseMetricsList] = useState<CourseMetricsItem[]>([]);
+  const [metricsTotalCourses, setMetricsTotalCourses] = useState(0);
   
   // Add course
   // const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -111,9 +113,36 @@ export const useCourseManagement = () => {
     }
   }, [filters.keyword, filters.status, filters.category, page, size]);
 
+  const loadCourseMetrics = useCallback(async () => {
+    try {
+      const pageSize = 100;
+      const firstPage = await getCourseMetrics({ page: 0, size: pageSize });
+      let allItems = firstPage.items ?? [];
+
+      if (firstPage.totalPages > 1) {
+        const remainingPages = Array.from(
+          { length: firstPage.totalPages - 1 },
+          (_, idx) => getCourseMetrics({ page: idx + 1, size: pageSize }),
+        );
+        const results = await Promise.all(remainingPages);
+        allItems = allItems.concat(results.flatMap((res) => res.items ?? []));
+      }
+
+      setCourseMetricsList(allItems);
+      setMetricsTotalCourses(firstPage.totalElements ?? allItems.length);
+    } catch (err: unknown) {
+      console.warn('[useCourseManagement] Could not fetch course metrics from API:', err);
+      setError((prev) => prev ?? errorMessage(err));
+    }
+  }, []);
+
   useEffect(() => {
     loadCourses();
   }, [loadCourses]);
+
+  useEffect(() => {
+    loadCourseMetrics();
+  }, [loadCourseMetrics]);
 
   /*const filteredCourses = useMemo(() => {
     return courses.filter((course) => {
@@ -142,7 +171,20 @@ export const useCourseManagement = () => {
 
     setError(null);
     try {
-      const detailed = await getCourse(course.id);
+      const [detailedResult, metricsResult] = await Promise.allSettled([
+        getCourse(course.id),
+        getCourseMetrics({ courseId: course.id }),
+      ]);
+
+      if (detailedResult.status === 'rejected') {
+        throw detailedResult.reason;
+      }
+
+      const detailed = detailedResult.value;
+      const courseMetric =
+        metricsResult.status === 'fulfilled'
+          ? metricsResult.value.items?.[0]
+          : undefined;
       const mappedLessons = (detailed.lessons ?? [])
         .slice()
         .sort((a, b) => a.sequenceNumber - b.sequenceNumber)
@@ -186,6 +228,11 @@ export const useCourseManagement = () => {
           lessons: mappedLessons,
           lessonCount: mappedLessons.length,
           livePracticesCount: liveCount,
+          enrolments: courseMetric?.enrolledCount ?? prev.enrolments,
+          studentCount: courseMetric?.enrolledCount ?? prev.studentCount,
+          completionRate: courseMetric
+            ? Math.round(courseMetric.completionRate * 100)
+            : prev.completionRate,
           createdAt: detailed.createdAt ?? prev.createdAt,
           updatedAt: detailed.updatedAt ?? prev.updatedAt,
         };
@@ -282,21 +329,52 @@ export const useCourseManagement = () => {
   };*/
 
   // Metrics
+  const metricsByCourseId = useMemo(() => {
+    const map = new Map<string, CourseMetricsItem>();
+    for (const item of courseMetricsList) {
+      map.set(item.courseId, item);
+    }
+    return map;
+  }, [courseMetricsList]);
+
+  const enrichedCourses = useMemo(() => {
+    return courses.map((course) => {
+      const metric = metricsByCourseId.get(course.id);
+      if (!metric) return course;
+      return {
+        ...course,
+        enrolments: metric.enrolledCount,
+        studentCount: metric.enrolledCount,
+        completedCount: metric.completedCount,
+        completionRate: Math.round(metric.completionRate * 100),
+      };
+    });
+  }, [courses, metricsByCourseId]);
+
   const metrics: CourseMetricsData = useMemo(() => {
-    const totalCount = totalElements;
-    if (courses.length === 0) {
+    const totalCount = metricsTotalCourses || totalElements;
+    if (courseMetricsList.length === 0) {
       return { totalEnrolments: 0, completionRate: 0, totalCourses: totalCount };
     }
-    const totalEnrolments = courses.reduce((acc, c) => acc + (c.enrolments ?? 0), 0);
-    const avgCompletion = Math.round(
-      courses.reduce((acc, c) => acc + (c.completionRate ?? 0), 0) / courses.length
+    const totalEnrolments = courseMetricsList.reduce(
+      (acc, m) => acc + (m.enrolledCount ?? 0),
+      0,
     );
+    const totalCompleted = courseMetricsList.reduce(
+      (acc, m) => acc + (m.completedCount ?? 0),
+      0,
+    );
+    const avgCompletion =
+      totalEnrolments > 0
+        ? Math.round((totalCompleted / totalEnrolments) * 100)
+        : 0;
+
     return {
-      totalEnrolments: totalEnrolments,
+      totalEnrolments,
       completionRate: avgCompletion,
       totalCourses: totalCount,
     };
-  }, [courses, totalElements]);
+  }, [courseMetricsList, metricsTotalCourses, totalElements]);
 
   // Error
   const handleApiError = (err: unknown) => {
@@ -338,7 +416,7 @@ export const useCourseManagement = () => {
   };
 
   return {
-    courses,
+    courses: enrichedCourses,
     metrics,
     filters,
     selectedCourse,

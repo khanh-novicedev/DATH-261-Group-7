@@ -78,3 +78,7 @@ export {
   getAssignmentSubmissions,
   type AssignmentSubmissionsQuery,
 } from "./assignmentApi";
+export {
+  getCourseMetrics,
+  type CourseMetricsQuery,
+} from "./metricsApi";

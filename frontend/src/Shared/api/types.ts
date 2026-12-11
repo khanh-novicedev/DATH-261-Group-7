@@ -136,3 +136,11 @@ export interface SubmissionDto {
   submittedAt: string;
   gradedAt: string | null;
 }
+
+export interface CourseMetricsItem {
+  courseId: UUID;
+  title: string;
+  enrolledCount: number;
+  completedCount: number;
+  completionRate: number;
+}

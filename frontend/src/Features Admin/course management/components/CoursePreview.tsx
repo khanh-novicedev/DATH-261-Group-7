@@ -279,7 +279,7 @@ export const CoursePreview: React.FC<CoursePreviewProps> = ({
               )}
               <div className="flex items-center gap-3 text-sm text-slate-700">
                 <User className="w-4 h-4 text-slate-500 shrink-0" />
-                <span>{course.studentCount || 0} students</span>
+                <span>{course.enrolments || course.studentCount || 0} students</span>
               </div>
             </div>
           </div>
