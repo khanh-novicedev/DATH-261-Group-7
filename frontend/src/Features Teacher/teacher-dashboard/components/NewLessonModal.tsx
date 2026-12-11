@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
-import { errorMessage } from "@shared/api";
+import { errorMessage, uploadFile } from "@shared/api";
 import type { Lesson, LessonType, NewLessonInput } from "../types/course";
 import { MOCK_CLASSES } from "../api/mockClasses";
 
@@ -80,16 +80,17 @@ export function NewLessonModal({
     let fileName: string | undefined;
     let fileUrl: string | undefined;
 
-    if (file) {
-      fileName = file.name;
-      fileUrl = URL.createObjectURL(file);
-    } else if (!removeExistingFile && initialLesson) {
-      fileName = initialLesson.fileName;
-      fileUrl = initialLesson.fileUrl;
-    }
-
     try {
       setIsSaving(true);
+      if (file) {
+        const uploaded = await uploadFile(file);
+        fileName = uploaded.fileName;
+        fileUrl = uploaded.fileUrl;
+      } else if (!removeExistingFile && initialLesson) {
+        fileName = initialLesson.fileName;
+        fileUrl = initialLesson.fileUrl;
+      }
+
       await onSave({
         title: title.trim(),
         description: description.trim(),

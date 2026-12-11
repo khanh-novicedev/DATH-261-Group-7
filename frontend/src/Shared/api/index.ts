@@ -63,6 +63,7 @@ export {
   getCatalog,
   getCourse,
   enrol,
+  deleteCourse,
   getMyEnrolments,
   findMyEnrolment,
   getCourseProgress,
@@ -71,6 +72,7 @@ export {
   type CourseStatusInfo,
   updateCourseStatus,
 } from "./courseApi";
+export { uploadFile, type UploadFileResponse } from "./fileApi";
 export type * from "./types";
 export {
   getLessonAssignments,
