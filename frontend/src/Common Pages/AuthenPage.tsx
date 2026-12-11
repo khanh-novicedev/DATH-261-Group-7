@@ -437,25 +437,6 @@ export const AuthenPage: React.FC<AuthenPageProps> = ({ initialMode }) => {
                 </div>
               )}
 
-              {/* Reset Token Input (reset-confirm only) */}
-              {mode === 'reset-confirm' && (
-                <div className="space-y-1.5">
-                  <label className="block text-sm font-medium text-slate-900">
-                    Reset Token
-                  </label>
-                  <div className="relative">
-                    <input
-                      type="text"
-                      value={resetToken}
-                      onChange={(e) => setResetToken(e.target.value)}
-                      placeholder="Paste your reset token"
-                      required
-                      className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900 focus:border-transparent transition-all shadow-2xs"
-                    />
-                  </div>
-                </div>
-              )}
-
               {/* Password Input (Login, Sign up, & Reset Confirm) */}
               {(mode === 'signup' || mode === 'login' || mode === 'reset-confirm') && (
                 <div className="space-y-1.5">
@@ -512,7 +493,7 @@ export const AuthenPage: React.FC<AuthenPageProps> = ({ initialMode }) => {
                 </div>
               )}
 
-              {/* Action Button Section matching Figma (justify-end, bg-slate/900) */}
+              {/* Action Button Section */}
               <div className="pt-2 flex items-center justify-end">
                 <button
                   type="submit"
