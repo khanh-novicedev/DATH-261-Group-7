@@ -16,7 +16,7 @@ export const CourseManagementPage: React.FC = () => {
     filters,
     selectedCourse,
     courseToChangeStatus,
-    courseNewStatus,
+    // courseNewStatus,
     isChangeStatusModalOpen,
     // isAddModalOpen,
     isLoading,
@@ -29,6 +29,12 @@ export const CourseManagementPage: React.FC = () => {
     setPage,
     handleFilterChange,
     setSelectedCourse,
+    assignmentsByLessonId,
+    qnaByLessonId,
+    loadingLessonId,
+    assignmentErrorByLessonId,
+    qnaErrorByLessonId,
+    loadLessonDetails,
     handleToggleStatus,
     promptDeleteCourse,
     confirmChangeCourseStatus,
@@ -65,6 +71,12 @@ export const CourseManagementPage: React.FC = () => {
             onToggleStatus={handleToggleStatus}
             onDelete={promptDeleteCourse}
             onViewMetrics={() => setSelectedCourse(null)}
+            assignmentsByLessonId={assignmentsByLessonId}
+            qnaByLessonId={qnaByLessonId}
+            loadingLessonId={loadingLessonId}
+            assignmentErrorByLessonId={assignmentErrorByLessonId}
+            qnaErrorByLessonId={qnaErrorByLessonId}
+            onLoadLessonDetails={loadLessonDetails}
           />
         ) : (
           /* Course Management Overview */
@@ -134,7 +146,6 @@ export const CourseManagementPage: React.FC = () => {
 
       <DeleteCourseModal
         course={courseToChangeStatus}
-        status={courseNewStatus}
         isOpen={isChangeStatusModalOpen}
         onClose={() => setIsChangeStatusModalOpen(false)}
         onConfirm={confirmChangeCourseStatus}

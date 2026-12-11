@@ -4,7 +4,15 @@ import { Course, CourseMetricsData, LessonType } from '../types';
 import { CourseStatus } from '@shared/types';
 // import { initialMetrics } from '../api/mockData';
 import { updateCourseStatus, getCatalog, getCourse, CatalogQuery } from '@shared/api/courseApi';
-import { getCourseMetrics, errorMessage } from '@shared/api';
+import {
+  getCourseMetrics,
+  deleteCourse,
+  getLessonAssignments,
+  getLessonQna,
+  errorMessage,
+  type AssignmentDto,
+  type QnaThreadDto,
+} from '@shared/api';
 import type { CourseCatalogItem, CourseMetricsItem } from '@shared/api/types';
 
 
@@ -164,9 +172,21 @@ export const useCourseManagement = () => {
     });
   }, [courses, filters]);*/
 
+  // Lesson details (assignments & Q&A)
+  const [assignmentsByLessonId, setAssignmentsByLessonId] = useState<Record<string, AssignmentDto[]>>({});
+  const [qnaByLessonId, setQnaByLessonId] = useState<Record<string, QnaThreadDto[]>>({});
+  const [loadingLessonId, setLoadingLessonId] = useState<string | null>(null);
+  const [assignmentErrorByLessonId, setAssignmentErrorByLessonId] = useState<Record<string, string>>({});
+  const [qnaErrorByLessonId, setQnaErrorByLessonId] = useState<Record<string, string>>({});
+
   // Get courses details
   const handleSelectCourse = async (course: Course | null) => {
     setSelectedCourse(course);
+    setAssignmentsByLessonId({});
+    setQnaByLessonId({});
+    setLoadingLessonId(null);
+    setAssignmentErrorByLessonId({});
+    setQnaErrorByLessonId({});
     if (!course) return;
 
     setError(null);
@@ -253,6 +273,70 @@ export const useCourseManagement = () => {
     }
   };
 
+  const loadLessonDetails = useCallback(
+    async (lessonId: string) => {
+      const hasAssignments = assignmentsByLessonId[lessonId] !== undefined;
+      const hasQna = qnaByLessonId[lessonId] !== undefined;
+      if (hasAssignments && hasQna) return;
+
+      setLoadingLessonId(lessonId);
+      if (!hasAssignments) {
+        setAssignmentErrorByLessonId((prev) => {
+          const next = { ...prev };
+          delete next[lessonId];
+          return next;
+        });
+      }
+      if (!hasQna) {
+        setQnaErrorByLessonId((prev) => {
+          const next = { ...prev };
+          delete next[lessonId];
+          return next;
+        });
+      }
+
+      const [assignmentsResult, qnaResult] = await Promise.allSettled([
+        hasAssignments
+          ? Promise.resolve(assignmentsByLessonId[lessonId])
+          : getLessonAssignments(lessonId),
+        hasQna
+          ? Promise.resolve(qnaByLessonId[lessonId])
+          : getLessonQna(lessonId),
+      ]);
+
+      if (!hasAssignments) {
+        if (assignmentsResult.status === 'fulfilled') {
+          setAssignmentsByLessonId((prev) => ({
+            ...prev,
+            [lessonId]: assignmentsResult.value ?? [],
+          }));
+        } else {
+          setAssignmentErrorByLessonId((prev) => ({
+            ...prev,
+            [lessonId]: errorMessage(assignmentsResult.reason),
+          }));
+        }
+      }
+
+      if (!hasQna) {
+        if (qnaResult.status === 'fulfilled') {
+          setQnaByLessonId((prev) => ({
+            ...prev,
+            [lessonId]: qnaResult.value ?? [],
+          }));
+        } else {
+          setQnaErrorByLessonId((prev) => ({
+            ...prev,
+            [lessonId]: errorMessage(qnaResult.reason),
+          }));
+        }
+      }
+
+      setLoadingLessonId((prev) => (prev === lessonId ? null : prev));
+    },
+    [assignmentsByLessonId, qnaByLessonId],
+  );
+
   // Change course status
   // PUBLISHED / DRAFT
   const handleToggleStatus = async (course: Course) => {
@@ -296,18 +380,15 @@ export const useCourseManagement = () => {
     setError(null);
 
     try {
-      const result = await updateCourseStatus(courseToChangeStatus.id, courseNewStatus);
-      const newStatus = result.status;
+      await deleteCourse(courseToChangeStatus.id);
 
       setCourses((prev) => prev.filter((c) => c.id !== courseToChangeStatus.id));
 
       if (selectedCourse?.id === courseToChangeStatus.id) {
-        setSelectedCourse((prev) =>
-          prev ? { ...prev, status: newStatus } : null
-        );
+        setSelectedCourse(null);
       }
     } catch (err: unknown) {
-      handleApiError(err);
+      setError(errorMessage(err));
     } finally {
       setIsLoading(false);
       setIsChangeStatusModalOpen(false);
@@ -435,6 +516,12 @@ export const useCourseManagement = () => {
     loadCourses,
     handleFilterChange,
     setSelectedCourse: handleSelectCourse,
+    assignmentsByLessonId,
+    qnaByLessonId,
+    loadingLessonId,
+    assignmentErrorByLessonId,
+    qnaErrorByLessonId,
+    loadLessonDetails,
     handleToggleStatus,
     promptDeleteCourse,
     confirmChangeCourseStatus,

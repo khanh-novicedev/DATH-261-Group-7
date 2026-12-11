@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Video,
   FileText,
@@ -11,7 +11,10 @@ import {
   ArrowLeft,
   ExternalLink,
   Calendar,
+  ChevronDown,
+  ChevronRight,
 } from 'lucide-react';
+import type { AssignmentDto, QnaThreadDto } from '@shared/api';
 import { Course, Lesson, LessonType } from '../types';
 
 function formatDate(dateStr?: string): string {
@@ -25,12 +28,37 @@ function formatDate(dateStr?: string): string {
   });
 }
 
+function formatDateTime(value?: string | null): string {
+  if (!value) return 'Not set';
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return value;
+  return parsed.toLocaleString([], {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  });
+}
+
+function timeAgo(iso: string): string {
+  const min = Math.round((Date.now() - new Date(iso).getTime()) / 60_000);
+  if (min < 1) return 'Just now';
+  if (min < 60) return `${min} min ago`;
+  const hrs = Math.round(min / 60);
+  if (hrs < 24) return `${hrs} h ago`;
+  return new Date(iso).toLocaleDateString();
+}
+
 interface CoursePreviewProps {
   course: Course;
   onBack: () => void;
   onToggleStatus: (course: Course) => void;
   onDelete: (course: Course) => void;
   onViewMetrics?: (course: Course) => void;
+  assignmentsByLessonId?: Record<string, AssignmentDto[]>;
+  qnaByLessonId?: Record<string, QnaThreadDto[]>;
+  loadingLessonId?: string | null;
+  assignmentErrorByLessonId?: Record<string, string>;
+  qnaErrorByLessonId?: Record<string, string>;
+  onLoadLessonDetails?: (lessonId: string) => void;
 }
 
 export const CoursePreview: React.FC<CoursePreviewProps> = ({
@@ -39,10 +67,32 @@ export const CoursePreview: React.FC<CoursePreviewProps> = ({
   onToggleStatus,
   onDelete,
   onViewMetrics,
+  assignmentsByLessonId = {},
+  qnaByLessonId = {},
+  loadingLessonId = null,
+  assignmentErrorByLessonId = {},
+  qnaErrorByLessonId = {},
+  onLoadLessonDetails,
 }) => {
   const isPublished = course.status === 'PUBLISHED';
   const lessons = course.lessons || [];
   const totalLessons = lessons.length || course.lessonCount || 0;
+
+  const [expandedLessonId, setExpandedLessonId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setExpandedLessonId(null);
+  }, [course.id]);
+
+  const handleToggleLesson = (lessonId: string) => {
+    if (expandedLessonId === lessonId) {
+      setExpandedLessonId(null);
+      return;
+    }
+
+    setExpandedLessonId(lessonId);
+    onLoadLessonDetails?.(lessonId);
+  };
 
   const getLessonIcon = (type: LessonType) => {
     switch (type) {
@@ -177,45 +227,203 @@ export const CoursePreview: React.FC<CoursePreviewProps> = ({
             </div>
 
             <div className="divide-y divide-slate-100">
-              {lessons.map((lesson: Lesson) => (
-                <div
-                  key={lesson.id}
-                  className="px-6 py-3.5 flex items-center justify-between gap-4 hover:bg-slate-50/60 transition-colors"
-                >
-                  <div className="flex items-center gap-3.5 min-w-0">
-                    <Circle className="w-4 h-4 text-slate-300 shrink-0" />
-                    <div className="p-1 rounded-md bg-slate-50 shrink-0">
-                      {getLessonIcon(lesson.type)}
-                    </div>
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-slate-900 truncate">
-                        Lesson {lesson.lessonNumber}: {lesson.title}
-                      </p>
-                      <p className="text-xs text-slate-500">
-                        {lesson.type}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-3 shrink-0">
-                    {lesson.contentUrl && (
-                      <a
-                        href={lesson.contentUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700 hover:underline"
-                      >
-                        <span>Content</span>
-                        <ExternalLink className="w-3 h-3" />
-                      </a>
+              {lessons.map((lesson: Lesson) => {
+                const isExpanded = expandedLessonId === lesson.id;
+                const lessonAssignments = assignmentsByLessonId[lesson.id];
+                const lessonQna = qnaByLessonId[lesson.id];
+                const isLoadingDetails = loadingLessonId === lesson.id;
+                const assignmentError = assignmentErrorByLessonId[lesson.id];
+                const qnaError = qnaErrorByLessonId[lesson.id];
+
+                return (
+                  <div key={lesson.id} className="transition-colors">
+                    <button
+                      type="button"
+                      onClick={() => void handleToggleLesson(lesson.id)}
+                      aria-expanded={isExpanded}
+                      className="w-full px-6 py-3.5 flex items-center justify-between gap-4 hover:bg-slate-50/60 transition-colors text-left cursor-pointer"
+                    >
+                      <div className="flex items-center gap-3.5 min-w-0">
+                        <Circle className="w-4 h-4 text-slate-300 shrink-0" />
+                        <div className="p-1 rounded-md bg-slate-50 shrink-0">
+                          {getLessonIcon(lesson.type)}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium text-slate-900 truncate">
+                            Lesson {lesson.lessonNumber}: {lesson.title}
+                          </p>
+                          <p className="text-xs text-slate-500">
+                            {lesson.type}
+                            {lessonAssignments !== undefined && (
+                              <span>
+                                {' · '}
+                                {lessonAssignments.length} assignment
+                                {lessonAssignments.length === 1 ? '' : 's'}
+                              </span>
+                            )}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-3 shrink-0">
+                        {lesson.contentUrl && (
+                          <a
+                            href={lesson.contentUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={(e) => e.stopPropagation()}
+                            className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700 hover:underline"
+                          >
+                            <span>Content</span>
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        )}
+                        {lesson.updatedAt && (
+                          <span className="text-xs text-slate-400 font-normal">
+                            {formatDate(lesson.updatedAt)}
+                          </span>
+                        )}
+                        {isExpanded ? (
+                          <ChevronDown className="w-4 h-4 text-slate-400" />
+                        ) : (
+                          <ChevronRight className="w-4 h-4 text-slate-400" />
+                        )}
+                      </div>
+                    </button>
+
+                    {isExpanded && (
+                      <div className="px-6 pb-4 pt-1 bg-slate-50/50 border-t border-slate-100">
+                        <div className="pl-7 space-y-2.5">
+                          <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                            Assignments &amp; Quizzes
+                            {lessonAssignments !== undefined
+                              ? ` (${lessonAssignments.length})`
+                              : ''}
+                          </h3>
+
+                          {assignmentError && (
+                            <p className="text-xs text-red-600" role="alert">
+                              {assignmentError}
+                            </p>
+                          )}
+
+                          {isLoadingDetails ? (
+                            <p className="text-xs text-slate-500">
+                              Loading assignments &amp; quizzes...
+                            </p>
+                          ) : lessonAssignments && lessonAssignments.length === 0 ? (
+                            <p className="text-xs text-slate-500">
+                              No assignments or quizzes attached to this lesson yet.
+                            </p>
+                          ) : lessonAssignments ? (
+                            <ul className="space-y-2">
+                              {lessonAssignments.map((item) => (
+                                <li
+                                  key={item.id}
+                                  className="bg-white border border-slate-200 rounded-lg px-3.5 py-2.5 space-y-1"
+                                >
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="text-sm font-medium text-slate-900">
+                                      {item.title}
+                                    </span>
+                                    <span className="px-2 py-0.5 rounded text-[11px] font-medium bg-slate-100 text-slate-700 border border-slate-200 shrink-0">
+                                      {item.type === 'QUIZ'
+                                        ? 'Quiz'
+                                        : 'File Assignment'}
+                                    </span>
+                                  </div>
+                                  <p className="text-xs text-slate-500">
+                                    {item.type === 'QUIZ' && item.passScore != null
+                                      ? `Pass score: ${item.passScore} · `
+                                      : ''}
+                                    Due: {formatDateTime(item.deadline)}
+                                  </p>
+                                  {item.instructions && (
+                                    <p className="text-xs text-slate-600 pt-0.5">
+                                      {item.instructions}
+                                    </p>
+                                  )}
+                                </li>
+                              ))}
+                            </ul>
+                          ) : null}
+
+                          {/* Lesson Q&A (API-33) */}
+                          <div className="pt-2 space-y-2">
+                            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                              Lesson Q&amp;A
+                              {lessonQna !== undefined ? ` (${lessonQna.length})` : ''}
+                            </h3>
+
+                            {qnaError && (
+                              <p className="text-xs text-red-600" role="alert">
+                                {qnaError}
+                              </p>
+                            )}
+
+                            {isLoadingDetails ? (
+                              <p className="text-xs text-slate-500">
+                                Loading Q&amp;A...
+                              </p>
+                            ) : lessonQna && lessonQna.length === 0 ? (
+                              <p className="text-xs text-slate-500">
+                                No Q&amp;A threads in this lesson yet.
+                              </p>
+                            ) : lessonQna ? (
+                              <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+                                {lessonQna.map((thread) => (
+                                  <article
+                                    key={thread.id}
+                                    className="bg-white border border-slate-200 rounded-lg p-3 space-y-2"
+                                  >
+                                    <div>
+                                      <p className="text-xs font-semibold text-slate-900">
+                                        {thread.author.fullName}
+                                        {thread.author.role === 'INSTRUCTOR'
+                                          ? ' · Instructor'
+                                          : ''}
+                                      </p>
+                                      <p className="text-[11px] text-slate-400">
+                                        {timeAgo(thread.createdAt)}
+                                      </p>
+                                    </div>
+                                    <p className="text-xs text-slate-700 whitespace-pre-wrap">
+                                      {thread.content}
+                                    </p>
+
+                                    {thread.replies.length > 0 && (
+                                      <div className="space-y-1.5 pl-3 border-l-2 border-slate-200">
+                                        {thread.replies.map((reply) => (
+                                          <div
+                                            key={reply.id}
+                                            className="bg-slate-50 border border-slate-200/80 rounded-md px-2.5 py-1.5"
+                                          >
+                                            <p className="text-[11px] font-semibold text-slate-800">
+                                              {reply.author.fullName}
+                                              {reply.author.role === 'INSTRUCTOR'
+                                                ? ' · Instructor'
+                                                : ''}{' '}
+                                              <span className="font-normal text-slate-400">
+                                                · {timeAgo(reply.createdAt)}
+                                              </span>
+                                            </p>
+                                            <p className="text-xs text-slate-700 mt-0.5 whitespace-pre-wrap">
+                                              {reply.content}
+                                            </p>
+                                          </div>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </article>
+                                ))}
+                              </div>
+                            ) : null}
+                          </div>
+                        </div>
+                      </div>
                     )}
-                    {lesson.updatedAt && (
-                      <span className="text-xs text-slate-400 font-normal">
-                        {formatDate(lesson.updatedAt)}
-                      </span>
-                    )}
                   </div>
-                </div>
-              ))}
+                );
+              })}
               {lessons.length === 0 && (
                 <div className="px-6 py-8 text-center text-sm text-slate-400">
                   No lessons available in this course.
