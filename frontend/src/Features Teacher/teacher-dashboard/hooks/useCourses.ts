@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
 import {
+  deleteCourse,
   errorMessage,
   getCatalog,
   getCourse,
+  getCourseMetrics,
   updateCourseStatus,
+  type CourseMetricsItem,
 } from "@shared/api";
 import { createCourseApi, updateCourseApi } from "../api/courseApi";
-import { deleteCourse } from "../../../Shared/api/courseApi";
 import { useAuth } from "@shared/context";
 import type {
   Course,
@@ -48,6 +50,7 @@ function toApiLessonType(type: Lesson["type"]): ApiLessonType {
 
 function catalogItemToCourse(
   item: Awaited<ReturnType<typeof getCatalog>>["items"][number],
+  metrics?: CourseMetricsItem,
 ): Course {
   return {
     id: item.id,
@@ -56,7 +59,9 @@ function catalogItemToCourse(
     description: item.description ?? "",
     category: item.category ?? "",
     status: item.status,
-    students: 0,
+    students: metrics?.enrolledCount ?? 0,
+    completedStudents: metrics?.completedCount,
+    completionRate: metrics?.completionRate,
     forumThreads: 0,
     unansweredThreads: 0,
     lessons: [],
@@ -71,12 +76,21 @@ export function useCourses(initial: Course[] = []) {
 
   useEffect(() => {
     let active = true;
-    getCatalog({ mine: true })
-      .then(({ items }) => {
+    Promise.all([
+      getCatalog({ mine: true }),
+      getCourseMetrics({ size: 100 }).catch(() => null),
+    ])
+      .then(([{ items }, metricsPage]) => {
         if (!active) return;
+        const metricsByCourseId = new Map(
+          (metricsPage?.items ?? []).map((m) => [m.courseId, m]),
+        );
         setCourses((previous) => {
           const coursesById = new Map(
-            items.map((item) => [item.id, catalogItemToCourse(item)]),
+            items.map((item) => [
+              item.id,
+              catalogItemToCourse(item, metricsByCourseId.get(item.id)),
+            ]),
           );
           previous.forEach((course) => coursesById.set(course.id, course));
           return [...coursesById.values()];
@@ -97,7 +111,11 @@ export function useCourses(initial: Course[] = []) {
 
   const loadCourseDetails = useCallback(
     async (courseId: string): Promise<Course> => {
-      const details = await getCourse(courseId);
+      const [details, metricsPage] = await Promise.all([
+        getCourse(courseId),
+        getCourseMetrics({ courseId, size: 1 }).catch(() => null),
+      ]);
+      const metrics = metricsPage?.items?.[0];
       let loadedCourse!: Course;
 
       setCourses((previous) => {
@@ -110,7 +128,10 @@ export function useCourses(initial: Course[] = []) {
           category: details.category ?? "",
           prerequisites: details.prerequisites ?? current?.prerequisites ?? "",
           status: details.status,
-          students: current?.students ?? 0,
+          students: metrics?.enrolledCount ?? current?.students ?? 0,
+          completedStudents:
+            metrics?.completedCount ?? current?.completedStudents,
+          completionRate: metrics?.completionRate ?? current?.completionRate,
           forumThreads: current?.forumThreads ?? 0,
           unansweredThreads: current?.unansweredThreads ?? 0,
           lessons: (details.lessons ?? []).map((lesson) => ({

@@ -22,6 +22,8 @@ export interface Course {
   prerequisites?: string;
   status?: TeacherCourseStatus;
   students: number;
+  completedStudents?: number;
+  completionRate?: number;
   forumThreads: number;
   unansweredThreads: number;
   lessons: Lesson[];

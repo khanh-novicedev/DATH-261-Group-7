@@ -217,6 +217,12 @@ export function CoursePageView({
             <p className="td-stat">
               <UserIcon size={16} /> {plural(course.students, "student")}
             </p>
+            {course.completionRate !== undefined && (
+              <p className="td-stat">
+                Completion: {Math.round(course.completionRate * 100)}% (
+                {course.completedStudents ?? 0} completed)
+              </p>
+            )}
           </section>
 
           <section

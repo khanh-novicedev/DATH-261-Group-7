@@ -29,7 +29,12 @@ export function CourseRow({ course, tone, onOpen }: CourseRowProps) {
           {course.title}
         </button>
         <div className="td-course-row__metadata">
-          <p className="td-course-row__sub">{course.instructor}</p>
+          <p className="td-course-row__sub">
+            {course.instructor}
+            {course.completionRate !== undefined
+              ? ` · ${course.students} enrolled · ${Math.round(course.completionRate * 100)}% completed`
+              : ''}
+          </p>
           <span className={`td-course-status td-course-status--${(course.status ?? "DRAFT").toLowerCase()}`}>
             {(course.status ?? "DRAFT").toLowerCase()}
           </span>
