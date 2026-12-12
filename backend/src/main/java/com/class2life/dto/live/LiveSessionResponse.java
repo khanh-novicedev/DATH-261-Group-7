@@ -11,7 +11,7 @@ public record LiveSessionResponse(
         UUID lessonId,
         UUID hostId,
         LocalDateTime scheduledTime,
-        SessionStatus sessionStatus,
+        SessionStatus status,
         LocalDateTime createdAt
 ) {
     public static LiveSessionResponse fromSessionToLiveSessionResponse(LiveSession liveSession) {

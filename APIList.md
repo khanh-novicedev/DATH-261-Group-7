@@ -1718,18 +1718,7 @@ Create a live practice session for a LIVE_PRACTICE lesson, with its breakout roo
   "hostId": "uuid",
   "scheduledTime": "...",
   "status": "SCHEDULED",
-  "rooms": [
-    {
-      "id": "uuid",
-      "name": "Room A",
-      "participants": [
-        {
-          "userId": "uuid",
-          "fullName": "..."
-        }
-      ]
-    }
-  ]
+  "createdAt": "..."
 }
 ```
 
