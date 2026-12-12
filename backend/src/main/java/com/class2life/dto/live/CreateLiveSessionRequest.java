@@ -15,8 +15,7 @@ public record CreateLiveSessionRequest(
         UUID lessonId,
         @NotNull
         LocalDateTime scheduledTime,
-        @Valid
-        List<RoomRequest> rooms
+        List<@Valid RoomRequest> rooms
 ) {
     // One breakout room and the learners placed in it (each must be enrolled in the course)
     public record RoomRequest(

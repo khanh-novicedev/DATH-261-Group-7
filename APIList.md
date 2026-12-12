@@ -997,7 +997,7 @@ Enrolment and completion rates per course. Teachers see their own courses, Admin
 
 **Roles:** Teacher · **Owner:** Trung Kien · **Source:** FE list
 
-Create a quiz or a file-submission assignment on a lesson. questions are only for QUIZ: each needs at least 2 options and at least 1 correct. The "time limit" in the frontend list is the deadline; a countdown timer is not in the schema.
+Create a quiz or a file-submission assignment on a lesson. questions are only for QUIZ: each needs at least 2 options and at least 1 correct. `passScore` is only for QUIZ; sending it with FILE_SUBMISSION returns 400 VALIDATION_ERROR. The "time limit" in the frontend list is the deadline; a countdown timer is not in the schema.
 
 | | |
 |---|---|

@@ -25,7 +25,6 @@ public record CreateAssignmentRequest(
         LocalDateTime deadline,
 
         // Quiz only: required for QUIZ, must be empty for FILE_SUBMISSION
-        @Valid
-        List<CreateQuizQuestionRequest> questions
+        List<@Valid CreateQuizQuestionRequest> questions
 ) {
 }

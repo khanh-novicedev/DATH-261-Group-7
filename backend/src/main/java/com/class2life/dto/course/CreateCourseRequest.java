@@ -13,7 +13,6 @@ public record CreateCourseRequest(
         String category,
 
         // @Valid để Spring Boot kiểm tra luôn các bài học lồng bên trong
-        @Valid 
-        List<CreateLessonRequest> lessons
+        List<@Valid CreateLessonRequest> lessons
 ) {
 }

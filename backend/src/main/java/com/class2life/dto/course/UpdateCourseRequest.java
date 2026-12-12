@@ -14,7 +14,6 @@ public record UpdateCourseRequest(
 
         String prerequisites,
 
-        @Valid 
-        List<UpdateLessonRequest> lessons
+        List<@Valid UpdateLessonRequest> lessons
 ) {
 }
