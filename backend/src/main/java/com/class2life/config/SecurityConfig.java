@@ -2,7 +2,7 @@ package com.class2life.config;
 
 import com.class2life.common.ApiResponse;
 import com.class2life.exception.ErrorCode;
-import com.class2life.security.JwtAuthenticationFiller;
+import com.class2life.security.JwtAuthenticationFilter;
 import com.class2life.security.JwtService;
 import org.springframework.http.HttpMethod;
 import org.springframework.web.cors.CorsConfigurationSource;
@@ -34,7 +34,7 @@ public class SecurityConfig {
 
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http, ObjectMapper objectMapper, CorsConfigurationSource corsConfigurationSource) throws Exception {
-        JwtAuthenticationFiller jwtAuthenticationFiller = new JwtAuthenticationFiller(jwtService);
+        JwtAuthenticationFilter jwtAuthenticationFilter = new JwtAuthenticationFilter(jwtService);
 
         http.csrf(csrf -> csrf.disable())
                 .cors(cors -> cors.configurationSource(corsConfigurationSource))
@@ -69,20 +69,27 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/assignments/*/submissions").hasRole("INSTRUCTOR")
                         .requestMatchers(HttpMethod.GET, "/api/assignments/*/submissions/me").hasRole("LEARNER")
                         .requestMatchers(HttpMethod.POST, "/api/assignments/*/attempts").hasRole("LEARNER")
-                        .requestMatchers(HttpMethod.POST, "/api/assignments/*/questions").hasRole("LEARNER")
-                        .requestMatchers(HttpMethod.POST, "/api/assignments/*/results").hasRole("LEARNER")
+                        .requestMatchers(HttpMethod.GET, "/api/assignments/*/attempts").hasRole("LEARNER")
+                        // API-27 / API-32 are GET endpoints (these rules were POST before and never matched)
+                        .requestMatchers(HttpMethod.GET, "/api/assignments/*/questions").hasRole("LEARNER")
+                        .requestMatchers(HttpMethod.GET, "/api/assignments/*/results").hasRole("LEARNER")
 
                         // ---- File upload ----
                         .requestMatchers(HttpMethod.POST, "/api/files").hasRole("INSTRUCTOR") // API-18 lesson material
 
                         // ---- Live classroom ----
                         .requestMatchers(HttpMethod.POST, "/api/live", "/api/live/**").hasAnyRole("ADMIN", "INSTRUCTOR")
-
+                        .requestMatchers(HttpMethod.GET, "/api/live-sessions/*").authenticated()
+                        .requestMatchers(HttpMethod.GET, "/api/lessons/*/live-sessions").authenticated() // API-43; access decided in the service
+                        .requestMatchers(HttpMethod.PATCH, "/api/live-sessions/*/status").hasAnyRole("ADMIN", "INSTRUCTOR") // API-45; host-only check in the service
+                        .requestMatchers(HttpMethod.POST, "/api/live-sessions/*/whiteboard/save").hasAnyRole("ADMIN", "INSTRUCTOR") // API-46; host-only check in the service
+                        .requestMatchers(HttpMethod.POST, "/api/live-sessions/*/feedbacks").hasRole("LEARNER") // API-47; took-part check in the service
+                        .requestMatchers(HttpMethod.GET, "/api/live-sessions/*/history").authenticated() // API-48; host / own-room rule in the service
                         .anyRequest().authenticated())
                 .exceptionHandling(ex -> ex
                         .authenticationEntryPoint(authenticationEntryPoint(objectMapper))
                         .accessDeniedHandler(accessDeniedHandler(objectMapper)))
-                .addFilterBefore(jwtAuthenticationFiller, UsernamePasswordAuthenticationFilter.class);
+                .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
 
         return http.build();
     }
@@ -91,7 +98,7 @@ public class SecurityConfig {
     public AuthenticationEntryPoint authenticationEntryPoint(ObjectMapper objectMapper) {
         return (request, response, authException) -> {
             // The JWT filter marks expired (but otherwise valid) tokens, so the FE knows to refresh instead of logging out
-            boolean expired = Boolean.TRUE.equals(request.getAttribute(JwtAuthenticationFiller.TOKEN_EXPIRED_ATTRIBUTE));
+            boolean expired = Boolean.TRUE.equals(request.getAttribute(JwtAuthenticationFilter.TOKEN_EXPIRED_ATTRIBUTE));
             ErrorCode code = expired ? ErrorCode.TOKEN_EXPIRED : ErrorCode.UNAUTHORIZED;
             response.setStatus(HttpServletResponse.SC_UNAUTHORIZED); // 401
             response.setContentType(MediaType.APPLICATION_JSON_VALUE);
