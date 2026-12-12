@@ -15,23 +15,10 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
-import java.util.Set;
-
 @RestController
 @RequestMapping("/api/files")
 @RequiredArgsConstructor
 public class FileController {
-
-    // Lesson material: video, slides, documents, images. The size limit is spring.servlet.multipart.max-file-size.
-    private static final Set<String> ALLOWED_CONTENT_TYPES = Set.of(
-            "application/pdf",
-            "video/mp4", "video/webm",
-            "application/vnd.ms-powerpoint",
-            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-            "application/msword",
-            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            "image/jpeg", "image/png", "image/gif", "image/webp"
-    );
 
     private final FileStorageService fileStorageService;
 
@@ -42,7 +29,7 @@ public class FileController {
         if (file.isEmpty() || file.getOriginalFilename() == null || file.getOriginalFilename().isBlank()) {
             throw new ApiException(ErrorCode.INVALID_FILE, "A non-empty file is required");
         }
-        if (file.getContentType() == null || !ALLOWED_CONTENT_TYPES.contains(file.getContentType())) {
+        if (file.getContentType() == null || !FileStorageService.ALLOWED_CONTENT_TYPES.contains(file.getContentType())) {
             throw new ApiException(ErrorCode.INVALID_FILE, "File type not allowed: " + file.getContentType());
         }
 

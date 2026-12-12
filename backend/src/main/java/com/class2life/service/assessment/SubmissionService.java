@@ -13,6 +13,7 @@ import com.class2life.mapper.SubmissionMapper;
 import com.class2life.repository.assessment.AssignmentRepository;
 import com.class2life.repository.assessment.SubmissionRepository;
 import com.class2life.repository.user.UserRepository;
+import com.class2life.service.enrolment.EnrolmentService;
 import com.class2life.service.course.CourseService;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Sort;
@@ -34,13 +35,16 @@ public class SubmissionService {
     private final FileStorageService fileStorageService;
     private final UserRepository userRepository;
     private final SubmissionMapper submissionMapper;
+    private final EnrolmentService enrolmentService;
 
     public SubmissionService(AssignmentRepository assignmentRepository,
                              SubmissionRepository submissionRepository,
                              CourseService courseService,
                              FileStorageService fileStorageService,
                              UserRepository userRepository,
-                             SubmissionMapper submissionMapper) {
+                             SubmissionMapper submissionMapper,
+                             EnrolmentService enrolmentService) {
+        this.enrolmentService = enrolmentService;
         this.assignmentRepository = assignmentRepository;
         this.submissionRepository = submissionRepository;
         this.courseService = courseService;
@@ -56,8 +60,10 @@ public class SubmissionService {
         User learner = currentUser();
         Assignment assignment = findFileAssignmentOrThrow(assignmentId);
 
-        // TODO: the learner must be enrolled in the course of this lesson:
-        // call EnrolmentService.isEnrolled(userId, courseId) once Khanh Phat implements it
+        // Only a learner enrolled in the course of this assignment's lesson may submit
+        if (!enrolmentService.isEnrolled(learner.getId(), assignment.getLesson().getCourse().getId())) {
+            throw new ApiException(ErrorCode.NOT_ENROLLED, "You must be enrolled in this course");
+        }
 
         if (assignment.getDeadline() != null && LocalDateTime.now().isAfter(assignment.getDeadline())) {
             throw new ApiException(ErrorCode.DEADLINE_PASSED, "The deadline of this assignment has passed");
@@ -66,6 +72,10 @@ public class SubmissionService {
         if (file == null || file.isEmpty() || file.getOriginalFilename() == null
                 || file.getOriginalFilename().isBlank()) {
             throw new ApiException(ErrorCode.INVALID_FILE, "A non-empty file is required");
+        }
+        // Same allow-list as lesson uploads (API-18): no executables or archives
+        if (file.getContentType() == null || !FileStorageService.ALLOWED_CONTENT_TYPES.contains(file.getContentType())) {
+            throw new ApiException(ErrorCode.INVALID_FILE, "File type not allowed: " + file.getContentType());
         }
 
         String fileUrl = fileStorageService.uploadFile(file, "submissions/" + assignmentId);
