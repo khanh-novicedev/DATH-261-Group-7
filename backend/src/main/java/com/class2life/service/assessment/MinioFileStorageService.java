@@ -14,6 +14,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.util.UUID;
 
@@ -69,6 +70,25 @@ public class MinioFileStorageService implements FileStorageService {
                     .build());
         } catch (Exception e) {
             // The client never sees the cause; the log is the only place it survives
+            log.error("Upload to MinIO failed for key {}", key, e);
+            throw new ApiException(ErrorCode.INTERNAL_ERROR, "File storage is unavailable");
+        }
+        return minioProperties.publicBaseUrl() + "/" + minioProperties.bucket() + "/" + key;
+    }
+
+    @Override
+    public String uploadBytes(byte[] content, String key, String contentType) {
+        try (InputStream in = new ByteArrayInputStream(content)) {
+            if (!bucketReady) {
+                ensureBucket();
+            }
+            minioClient.putObject(PutObjectArgs.builder()
+                    .bucket(minioProperties.bucket())
+                    .object(key)
+                    .stream(in, content.length, -1)
+                    .contentType(contentType)
+                    .build());
+        } catch (Exception e) {
             log.error("Upload to MinIO failed for key {}", key, e);
             throw new ApiException(ErrorCode.INTERNAL_ERROR, "File storage is unavailable");
         }

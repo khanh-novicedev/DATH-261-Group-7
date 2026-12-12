@@ -18,6 +18,7 @@ import com.class2life.repository.assessment.QuizAttemptRepository;
 import com.class2life.repository.assessment.QuizOptionRepository;
 import com.class2life.repository.assessment.QuizQuestionRepository;
 import com.class2life.repository.user.UserRepository;
+import com.class2life.service.enrolment.EnrolmentService;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Sort;
 import org.springframework.security.core.Authentication;
@@ -43,13 +44,16 @@ public class QuizAttemptService {
     private final QuizAttemptRepository quizAttemptRepository;
     private final UserRepository userRepository;
     private final QuizMapper quizMapper;
+    private final EnrolmentService enrolmentService;
 
     public QuizAttemptService(AssignmentRepository assignmentRepository,
                               QuizQuestionRepository quizQuestionRepository,
                               QuizOptionRepository quizOptionRepository,
                               QuizAttemptRepository quizAttemptRepository,
                               UserRepository userRepository,
-                              QuizMapper quizMapper) {
+                              QuizMapper quizMapper,
+                              EnrolmentService enrolmentService) {
+        this.enrolmentService = enrolmentService;
         this.assignmentRepository = assignmentRepository;
         this.quizQuestionRepository = quizQuestionRepository;
         this.quizOptionRepository = quizOptionRepository;
@@ -65,8 +69,10 @@ public class QuizAttemptService {
         User learner = currentUser();
         Assignment assignment = findQuizOrThrow(assignmentId);
 
-        // TODO: the learner must be enrolled in the course of this lesson:
-        // call EnrolmentService.isEnrolled(userId, courseId) once Khanh Phat implements it
+        // Only a learner enrolled in the course of this quiz's lesson may attempt it
+        if (!enrolmentService.isEnrolled(learner.getId(), assignment.getLesson().getCourse().getId())) {
+            throw new ApiException(ErrorCode.NOT_ENROLLED, "You must be enrolled in this course");
+        }
 
         if (assignment.getDeadline() != null && LocalDateTime.now().isAfter(assignment.getDeadline())) {
             throw new ApiException(ErrorCode.DEADLINE_PASSED, "The deadline of this quiz has passed");

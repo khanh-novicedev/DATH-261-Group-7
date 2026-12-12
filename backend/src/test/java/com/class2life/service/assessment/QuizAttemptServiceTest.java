@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -19,6 +20,9 @@ import com.class2life.entity.assessment.AssignmentType;
 import com.class2life.entity.assessment.QuizAttempt;
 import com.class2life.entity.assessment.QuizOption;
 import com.class2life.entity.assessment.QuizQuestion;
+import com.class2life.entity.course.Course;
+import com.class2life.entity.course.Lesson;
+import com.class2life.service.enrolment.EnrolmentService;
 import com.class2life.entity.user.User;
 import com.class2life.exception.ApiException;
 import com.class2life.exception.ErrorCode;
@@ -65,6 +69,9 @@ class QuizAttemptServiceTest {
     @Mock
     private UserRepository userRepository;
 
+    @Mock
+    private EnrolmentService enrolmentService;
+
     private QuizAttemptService quizAttemptService;
 
     private final UUID assignmentId = UUID.randomUUID();
@@ -83,7 +90,7 @@ class QuizAttemptServiceTest {
     @BeforeEach
     void setUp() {
         quizAttemptService = new QuizAttemptService(assignmentRepository, quizQuestionRepository,
-                quizOptionRepository, quizAttemptRepository, userRepository, new QuizMapper());
+                quizOptionRepository, quizAttemptRepository, userRepository, new QuizMapper(), enrolmentService);
 
         User learner = new User();
         learner.setId(userId);
@@ -94,6 +101,14 @@ class QuizAttemptServiceTest {
         assignment.setId(assignmentId);
         assignment.setType(AssignmentType.QUIZ);
         assignment.setPassScore(4);
+
+        // The quiz belongs to a lesson of a course the learner is enrolled in (individual tests may override)
+        Course course = new Course();
+        course.setId(UUID.randomUUID());
+        Lesson lesson = new Lesson();
+        lesson.setCourse(course);
+        assignment.setLesson(lesson);
+        lenient().when(enrolmentService.isEnrolled(any(), any())).thenReturn(true);
 
         question1 = question(2);
         question2 = question(3);
@@ -139,6 +154,19 @@ class QuizAttemptServiceTest {
 
     private void stubSave() {
         when(quizAttemptRepository.save(any(QuizAttempt.class))).thenAnswer(invocation -> invocation.getArgument(0));
+    }
+
+    @Test
+    void submitAttempt_NotEnrolled_ThrowsNotEnrolled() {
+        when(assignmentRepository.findById(assignmentId)).thenReturn(Optional.of(assignment));
+        when(enrolmentService.isEnrolled(any(), any())).thenReturn(false);
+
+        SubmitQuizAttemptRequest request = new SubmitQuizAttemptRequest(List.of());
+        ApiException ex = assertThrows(ApiException.class,
+                () -> quizAttemptService.submitAttempt(assignmentId, request));
+
+        assertEquals(ErrorCode.NOT_ENROLLED, ex.getErrorCode());
+        verify(quizAttemptRepository, never()).save(any());
     }
 
     @Test

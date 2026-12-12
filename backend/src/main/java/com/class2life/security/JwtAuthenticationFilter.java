@@ -21,7 +21,7 @@ import java.io.IOException;
 import java.util.List;
 
 @RequiredArgsConstructor
-public class JwtAuthenticationFiller extends OncePerRequestFilter {
+public class JwtAuthenticationFilter extends OncePerRequestFilter {
     //  Build a filter that reads the Bearer token, verifies it,
     //  and installs the caller's identity + role into the SecurityContext.
 

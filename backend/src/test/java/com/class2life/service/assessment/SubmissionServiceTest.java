@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -14,6 +15,7 @@ import com.class2life.dto.assessment.SubmissionResponse;
 import com.class2life.entity.assessment.Assignment;
 import com.class2life.entity.assessment.AssignmentType;
 import com.class2life.entity.assessment.Submission;
+import com.class2life.entity.course.Course;
 import com.class2life.entity.course.Lesson;
 import com.class2life.entity.user.User;
 import com.class2life.exception.ApiException;
@@ -23,6 +25,7 @@ import com.class2life.repository.assessment.AssignmentRepository;
 import com.class2life.repository.assessment.SubmissionRepository;
 import com.class2life.repository.user.UserRepository;
 import com.class2life.service.course.CourseService;
+import com.class2life.service.enrolment.EnrolmentService;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -58,6 +61,9 @@ class SubmissionServiceTest {
     @Mock
     private UserRepository userRepository;
 
+    @Mock
+    private EnrolmentService enrolmentService;
+
     private SubmissionService submissionService;
 
     private final UUID assignmentId = UUID.randomUUID();
@@ -72,10 +78,15 @@ class SubmissionServiceTest {
     @BeforeEach
     void setUp() {
         submissionService = new SubmissionService(assignmentRepository, submissionRepository, courseService,
-                fileStorageService, userRepository, new SubmissionMapper());
+                fileStorageService, userRepository, new SubmissionMapper(), enrolmentService);
 
+        // The assignment belongs to a course the learner is enrolled in (individual tests may override)
+        Course course = new Course();
+        course.setId(UUID.randomUUID());
         Lesson lesson = new Lesson();
         lesson.setId(lessonId);
+        lesson.setCourse(course);
+        lenient().when(enrolmentService.isEnrolled(any(), any())).thenReturn(true);
 
         assignment = new Assignment();
         assignment.setId(assignmentId);
@@ -123,6 +134,20 @@ class SubmissionServiceTest {
     }
 
     @Test
+    void submitFile_NotEnrolled_ThrowsNotEnrolled() {
+        loginAs(learner);
+        when(assignmentRepository.findById(assignmentId)).thenReturn(Optional.of(assignment));
+        when(enrolmentService.isEnrolled(any(), any())).thenReturn(false);
+
+        ApiException ex = assertThrows(ApiException.class,
+                () -> submissionService.submitFile(assignmentId, pdfFile()));
+
+        assertEquals(ErrorCode.NOT_ENROLLED, ex.getErrorCode());
+        verify(fileStorageService, never()).uploadFile(any(), any());
+        verify(submissionRepository, never()).save(any());
+    }
+
+    @Test
     void submitFile_EmptyFile_ThrowsInvalidFile() {
         loginAs(learner);
         when(assignmentRepository.findById(assignmentId)).thenReturn(Optional.of(assignment));
@@ -133,6 +158,19 @@ class SubmissionServiceTest {
 
         assertEquals(ErrorCode.INVALID_FILE, exception.getErrorCode());
         verify(submissionRepository, never()).save(any(Submission.class));
+    }
+
+    @Test
+    void submitFile_ZipFile_ThrowsInvalidFile() {
+        loginAs(learner);
+        when(assignmentRepository.findById(assignmentId)).thenReturn(Optional.of(assignment));
+        MockMultipartFile zipFile = new MockMultipartFile("file", "work.zip", "application/zip", "PK".getBytes());
+
+        ApiException exception = assertThrows(ApiException.class,
+                () -> submissionService.submitFile(assignmentId, zipFile));
+
+        assertEquals(ErrorCode.INVALID_FILE, exception.getErrorCode());
+        verify(fileStorageService, never()).uploadFile(any(), any());
     }
 
     @Test
