@@ -94,7 +94,7 @@ public class AssignmentService {
         assignment.setInstructions(request.instructions());
         assignment.setPassScore(request.passScore());
         assignment.setDeadline(request.deadline());
-        Assignment savedAssignment = assignmentRepository.save(assignment);
+        Assignment savedAssignment = assignmentRepository.saveAndFlush(assignment);
 
         if (request.type() == AssignmentType.QUIZ) {
             saveQuestionsAndOptions(savedAssignment, request.questions());

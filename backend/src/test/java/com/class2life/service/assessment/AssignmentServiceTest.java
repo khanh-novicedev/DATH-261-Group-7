@@ -136,7 +136,7 @@ class AssignmentServiceTest {
         loginAs(UserRole.INSTRUCTOR);
         when(courseService.getLessonOrThrow(lessonId)).thenReturn(lesson());
         when(courseService.isLessonOwnedByInstructor(lessonId, instructorId)).thenReturn(true);
-        when(assignmentRepository.save(any(Assignment.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(assignmentRepository.saveAndFlush(any(Assignment.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         CreateAssignmentRequest request = quizRequest(2, List.of(
                 new CreateQuizOptionRequest("Information about performance", true),
@@ -165,7 +165,7 @@ class AssignmentServiceTest {
                 () -> assignmentService.createAssignment(lessonId, request));
 
         assertEquals(ErrorCode.VALIDATION_ERROR, exception.getErrorCode());
-        verify(assignmentRepository, never()).save(any(Assignment.class));
+        verify(assignmentRepository, never()).saveAndFlush(any(Assignment.class));
     }
 
     @Test
@@ -183,7 +183,7 @@ class AssignmentServiceTest {
                 () -> assignmentService.createAssignment(lessonId, request));
 
         assertEquals(ErrorCode.VALIDATION_ERROR, exception.getErrorCode());
-        verify(assignmentRepository, never()).save(any(Assignment.class));
+        verify(assignmentRepository, never()).saveAndFlush(any(Assignment.class));
     }
 
     @Test
@@ -201,7 +201,7 @@ class AssignmentServiceTest {
                 () -> assignmentService.createAssignment(lessonId, request));
 
         assertEquals(ErrorCode.ASSIGNMENT_TYPE_MISMATCH, exception.getErrorCode());
-        verify(assignmentRepository, never()).save(any(Assignment.class));
+        verify(assignmentRepository, never()).saveAndFlush(any(Assignment.class));
     }
 
     @Test
@@ -217,7 +217,7 @@ class AssignmentServiceTest {
                 () -> assignmentService.createAssignment(lessonId, request));
 
         assertEquals(ErrorCode.FORBIDDEN, exception.getErrorCode());
-        verify(assignmentRepository, never()).save(any(Assignment.class));
+        verify(assignmentRepository, never()).saveAndFlush(any(Assignment.class));
     }
 
     @Test
@@ -232,7 +232,7 @@ class AssignmentServiceTest {
 
         assertEquals(ErrorCode.FORBIDDEN, exception.getErrorCode());
         verify(courseService, never()).getLessonOrThrow(any());
-        verify(assignmentRepository, never()).save(any(Assignment.class));
+        verify(assignmentRepository, never()).saveAndFlush(any(Assignment.class));
     }
 
     @Test

@@ -31,7 +31,7 @@ public class CourseMapper {
 
         return new CourseResponse(
                 course.getId(),
-                null, // course.getInstructor().getId()
+                course.getInstructor() != null ? course.getInstructor().getId() : null,
                 course.getTitle(),
                 course.getDescription(),
                 course.getCategory(),

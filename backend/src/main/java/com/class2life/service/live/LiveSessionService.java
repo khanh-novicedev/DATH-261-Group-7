@@ -32,8 +32,11 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -66,11 +69,39 @@ public class LiveSessionService {
                 throw new ApiException(ErrorCode.FORBIDDEN);
             }
         }
-        LiveSession liveSession = LiveSession.builder().lesson(currentLesson).host(currentUser).scheduledTime(createLiveSessionRequest.scheduledTime()).build();
-        liveSessionRepository.save(liveSession);
+        // Check every learner before writing anything: enrolled in this course, and in one room only
+        List<CreateLiveSessionRequest.RoomRequest> roomRequests = createLiveSessionRequest.rooms() == null
+                ? List.of() : createLiveSessionRequest.rooms();
+        UUID courseId = currentLesson.getCourse().getId();
+        Set<UUID> placedLearners = new HashSet<>();
+        for (CreateLiveSessionRequest.RoomRequest roomRequest : roomRequests) {
+            for (UUID learnerId : roomRequest.learnerIds() == null ? List.<UUID>of() : roomRequest.learnerIds()) {
+                if (!placedLearners.add(learnerId)) {
+                    throw new ApiException(ErrorCode.VALIDATION_ERROR, "Learner " + learnerId + " is placed in more than one room");
+                }
+                if (!enrolmentService.isEnrolled(learnerId, courseId)) {
+                    throw new ApiException(ErrorCode.VALIDATION_ERROR, "Learner " + learnerId + " is not enrolled in this course");
+                }
+            }
+        }
 
-        BreakoutRoom mainRoom = BreakoutRoom.builder().name("Main").session(liveSession).build();
-        breakoutRoomRepository.save(mainRoom);
+        LiveSession liveSession = LiveSession.builder().lesson(currentLesson).host(currentUser).scheduledTime(createLiveSessionRequest.scheduledTime()).build();
+        liveSessionRepository.saveAndFlush(liveSession); // flush so createdAt is filled in the response
+
+        if (roomRequests.isEmpty()) {
+            // No rooms sent: one empty "Main" room, as before
+            breakoutRoomRepository.save(BreakoutRoom.builder().name("Main").session(liveSession).build());
+        } else {
+            List<RoomParticipant> participants = new ArrayList<>();
+            for (CreateLiveSessionRequest.RoomRequest roomRequest : roomRequests) {
+                BreakoutRoom room = breakoutRoomRepository.save(
+                        BreakoutRoom.builder().name(roomRequest.name().trim()).session(liveSession).build());
+                for (UUID learnerId : roomRequest.learnerIds() == null ? List.<UUID>of() : roomRequest.learnerIds()) {
+                    participants.add(RoomParticipant.builder().room(room).user(userRepository.getReferenceById(learnerId)).build());
+                }
+            }
+            roomParticipationRepository.saveAll(participants);
+        }
         return LiveSessionResponse.fromSessionToLiveSessionResponse(liveSession);
     }
     @Transactional(readOnly = true)

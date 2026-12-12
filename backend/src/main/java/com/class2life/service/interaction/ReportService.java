@@ -48,7 +48,7 @@ public class ReportService {
         report.setReportedEntityId(request.entityId());
         report.setReason(request.reason().trim());
         report.setStatus(ReportStatus.PENDING);
-        return response(reportRepository.save(report));
+        return response(reportRepository.saveAndFlush(report));
     }
 
     @Transactional(readOnly = true)

@@ -58,7 +58,7 @@ public class CourseService {
                 new ApiException(ErrorCode.USER_NOT_FOUND));
         course.setInstructor(instructor);
 
-        Course savedCourse = courseRepository.save(course);
+        Course savedCourse = courseRepository.saveAndFlush(course); // flush so createdAt is filled in the response
 
         // 2. Xử lý danh sách Lesson lồng bên trong (nếu có)
         List<Lesson> savedLessons = new ArrayList<>();
@@ -73,7 +73,7 @@ public class CourseService {
                 savedLessons.add(lesson);
             }
             // Lưu toàn bộ bài học vào cơ sở dữ liệu
-            savedLessons = lessonRepository.saveAll(savedLessons);
+            savedLessons = lessonRepository.saveAllAndFlush(savedLessons);
         }
 
         // 3. Map sang Response DTO và trả về
@@ -101,7 +101,7 @@ public class CourseService {
                             course.getDescription(),
                             course.getCategory(),
                             course.getStatus(),
-                            null, // Cập nhật thành course.getInstructor().getId() khi gộp nhánh
+                            course.getInstructor() != null ? course.getInstructor().getId() : null,
                             lessonCount
                     );
                 })
@@ -117,14 +117,21 @@ public class CourseService {
         );
     }
     
+    @Transactional(readOnly = true)
     public CourseResponse getCourseDetails(UUID courseId) {
-        Course course = courseRepository.findById(courseId)
-                .orElseThrow(() -> new RuntimeException("Course not found")); // Đổi thành AppException sau
+        Course course = findCourseOrThrow(courseId);
+        User currentUser = currentUser();
+        boolean isLearner = currentUser.getRole() == UserRole.LEARNER;
 
-        // Ném 404 nếu Course là DRAFT/HIDDEN và người gọi là LEARNER
+        // Learners cannot see DRAFT/HIDDEN courses: answer as if the course did not exist
+        if (isLearner && course.getStatus() != CourseStatus.PUBLISHED) {
+            throw new ApiException(ErrorCode.COURSE_NOT_FOUND, "Course not found");
+        }
 
-        // Thay bằng EnrolmentService.isEnrolled(userId, courseId)
-        boolean isFullView = false; // Tạm fix cứng Limited View theo yêu cầu
+        // Full view (lesson content URLs) = admin, the owner, or an enrolled learner
+        boolean isFullView = currentUser.getRole() == UserRole.ADMIN
+                || isOwner(course, currentUser)
+                || (isLearner && enrolmentRepository.existsByUserIdAndCourseId(currentUser.getId(), courseId));
 
         List<Lesson> lessons = lessonRepository.findByCourseIdOrderBySequenceNumberAsc(courseId);
 
@@ -134,10 +141,12 @@ public class CourseService {
     @Transactional
     public CourseResponse updateCourse(UUID courseId, UpdateCourseRequest request) {
         // 1. Tìm khóa học trong kho
-        Course course = courseRepository.findById(courseId)
-                .orElseThrow(() -> new RuntimeException("Course not found")); // AppException(404)
+        Course course = findCourseOrThrow(courseId);
 
-        // Phân quyền - Kiểm tra người dùng đăng nhập có phải Owner của khóa học không (gọi UserService)
+        // Only the owner may edit (API-13)
+        if (!isOwner(course, currentUser())) {
+            throw new ApiException(ErrorCode.FORBIDDEN, "You can only edit your own courses");
+        }
 
         // 2. Cập nhật thông tin Course
         course.setTitle(request.title());
@@ -185,6 +194,11 @@ public class CourseService {
         // 5. Các bài học còn kẹt lại trong Map là những bài KHÔNG ĐƯỢC GỬI LÊN -> Phải Xóa
         List<Lesson> lessonsToDelete = new ArrayList<>(existingLessonMap.values());
         if (!lessonsToDelete.isEmpty()) {
+            // A lesson with progress, assignments, Q&A or live sessions cannot be removed (would break a foreign key)
+            if (lessonRepository.anyLessonInUse(existingLessonMap.keySet())) {
+                throw new ApiException(ErrorCode.LESSON_IN_USE,
+                        "A lesson you removed has progress, assignments, Q&A or live sessions");
+            }
             lessonRepository.deleteAll(lessonsToDelete);
         }
 
@@ -197,14 +211,21 @@ public class CourseService {
 
     @Transactional
     public CourseResponse changeCourseStatus(UUID courseId, CourseStatus newStatus) {
-        Course course = courseRepository.findById(courseId)
-                .orElseThrow(() -> new RuntimeException("Course not found")); // Ném lỗi 404
+        Course course = findCourseOrThrow(courseId);
 
-        // Kiểm tra phân quyền Owner hoặc Admin
+        // Owner or admin (API-14); an admin change writes an audit row
+        User currentUser = currentUser();
+        boolean isAdmin = currentUser.getRole() == UserRole.ADMIN;
+        if (!isAdmin && !isOwner(course, currentUser)) {
+            throw new ApiException(ErrorCode.FORBIDDEN, "You can only change the status of your own courses");
+        }
 
         course.setStatus(newStatus);
         Course updatedCourse = courseRepository.save(course);
-        
+        if (isAdmin) {
+            adminAuditLogService.writeAuditLog(currentUser, "CHANGE_COURSE_STATUS", "courses", courseId);
+        }
+
         List<Lesson> lessons = lessonRepository.findByCourseIdOrderBySequenceNumberAsc(courseId);
         return courseMapper.toCourseResponse(updatedCourse, lessons, true);
     }
@@ -233,6 +254,11 @@ public class CourseService {
         // Bắt buộc xóa hết bài học trước khi xóa khóa học (vì dính khóa ngoại)
         List<Lesson> lessons = lessonRepository.findByCourseIdOrderBySequenceNumberAsc(courseId);
         if (!lessons.isEmpty()) {
+            // Assignments, Q&A or live sessions on a lesson would break a foreign key: refuse instead of a 500
+            if (lessonRepository.anyLessonInUse(lessons.stream().map(Lesson::getId).toList())) {
+                throw new ApiException(ErrorCode.LESSON_IN_USE,
+                        "Course has assignments, Q&A or live sessions and cannot be deleted; hide it instead");
+            }
             lessonRepository.deleteAll(lessons);
         }
         courseRepository.delete(course);
@@ -240,6 +266,21 @@ public class CourseService {
         if (isAdmin) {
             adminAuditLogService.writeAuditLog(currentUser, "DELETE_COURSE", "courses", courseId);
         }
+    }
+
+    private Course findCourseOrThrow(UUID courseId) {
+        return courseRepository.findById(courseId)
+                .orElseThrow(() -> new ApiException(ErrorCode.COURSE_NOT_FOUND, "Course not found"));
+    }
+
+    private User currentUser() {
+        String email = SecurityContextHolder.getContext().getAuthentication().getName();
+        return userRepository.findByEmail(email)
+                .orElseThrow(() -> new ApiException(ErrorCode.USER_NOT_FOUND, "User not found"));
+    }
+
+    private boolean isOwner(Course course, User user) {
+        return course.getInstructor() != null && course.getInstructor().getId().equals(user.getId());
     }
 
     // Used by the assessment module (modules call each other's services, never repositories)

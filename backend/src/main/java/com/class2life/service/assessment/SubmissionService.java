@@ -84,7 +84,7 @@ public class SubmissionService {
         submission.setAssignment(assignment);
         submission.setUser(learner);
         submission.setFileUrl(fileUrl);
-        Submission savedSubmission = submissionRepository.save(submission);
+        Submission savedSubmission = submissionRepository.saveAndFlush(submission);
 
         return submissionMapper.toSubmissionResponse(savedSubmission);
     }

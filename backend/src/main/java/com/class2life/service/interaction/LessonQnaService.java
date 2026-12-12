@@ -59,7 +59,7 @@ public class LessonQnaService {
         ensureCanAccessLesson(user, lesson);
         LessonQna qna = new LessonQna();
         qna.setLesson(lesson); qna.setAuthor(user); qna.setContent(request.content().trim());
-        return response(qnaRepository.save(qna));
+        return response(qnaRepository.saveAndFlush(qna));
     }
 
     @Transactional
@@ -71,7 +71,7 @@ public class LessonQnaService {
         LessonQna reply = new LessonQna();
         reply.setLesson(parent.getLesson()); reply.setParent(parent); reply.setAuthor(user);
         reply.setContent(request.content().trim());
-        return response(qnaRepository.save(reply));
+        return response(qnaRepository.saveAndFlush(reply));
     }
 
     private void ensureCanAccessLesson(User user, Lesson lesson) {

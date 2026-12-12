@@ -58,6 +58,7 @@ public class SecurityConfig {
 
                         // ---- Course ----
                         .requestMatchers(HttpMethod.POST, "/api/courses", "/api/courses/**").hasAnyRole("ADMIN", "INSTRUCTOR") // Create course
+                        .requestMatchers(HttpMethod.PUT, "/api/courses/**").hasRole("INSTRUCTOR") // API-13 edit course (owner only, checked in the service)
                         .requestMatchers(HttpMethod.PATCH, "/api/courses/**").hasAnyRole("ADMIN", "INSTRUCTOR") // Publish/status
                         .requestMatchers(HttpMethod.DELETE, "/api/courses/**").hasAnyRole("ADMIN", "INSTRUCTOR") // Delete
                         .requestMatchers(HttpMethod.GET, "/api/courses/**").authenticated()

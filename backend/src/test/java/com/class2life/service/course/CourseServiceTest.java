@@ -30,6 +30,13 @@ import org.springframework.security.core.context.SecurityContextHolder;
 
 import com.class2life.entity.user.User;
 import com.class2life.repository.user.UserRepository;
+import com.class2life.entity.user.UserRole;
+import com.class2life.exception.ApiException;
+import com.class2life.exception.ErrorCode;
+import com.class2life.repository.enrolment.EnrolmentRepository;
+import com.class2life.dto.course.UpdateCourseRequest;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.never;
 
 import com.class2life.common.PageResponse;
 import com.class2life.dto.course.CourseCatalogResponse;
@@ -55,6 +62,9 @@ class CourseServiceTest {
 
     @Mock
     private CourseMapper courseMapper;
+
+    @Mock
+    private EnrolmentRepository enrolmentRepository;
 
     @InjectMocks
     private CourseService courseService;
@@ -86,7 +96,7 @@ class CourseServiceTest {
                 null
         );
 
-        when(courseRepository.save(any(Course.class))).thenReturn(mockSavedCourse);
+        when(courseRepository.saveAndFlush(any(Course.class))).thenReturn(mockSavedCourse);
         when(courseMapper.toCourseResponse(any(Course.class), anyList())).thenReturn(mockResponse);
 
 
@@ -116,7 +126,7 @@ class CourseServiceTest {
         assertEquals("Presentation Skills", result.title());
         assertEquals(CourseStatus.DRAFT, result.status());
 
-        verify(courseRepository, times(1)).save(any(Course.class));
+        verify(courseRepository, times(1)).saveAndFlush(any(Course.class));
     }
 
     @Test
@@ -176,6 +186,10 @@ class CourseServiceTest {
                 null, null
         );
 
+        // A logged-in learner who is NOT enrolled -> limited view
+        User learner = loginAs("learner@class2life.com", UserRole.LEARNER);
+        when(enrolmentRepository.existsByUserIdAndCourseId(learner.getId(), courseId)).thenReturn(false);
+
         // 2. Giả lập Database VÀ Mapper
         when(courseRepository.findById(courseId)).thenReturn(java.util.Optional.of(mockCourse));
         when(lessonRepository.findByCourseIdOrderBySequenceNumberAsc(courseId)).thenReturn(List.of(mockLesson));
@@ -193,6 +207,90 @@ class CourseServiceTest {
 
         // Dòng quyết định: Đảm bảo Service đã ra lệnh giấu URL (isFullView = false) cho Mapper
         verify(courseMapper, times(1)).toCourseResponse(any(Course.class), anyList(), eq(false));
+    }
+
+    @Test
+    void getCourseDetails_EnrolledLearner_FullView() {
+        UUID courseId = UUID.randomUUID();
+        Course course = new Course();
+        course.setId(courseId);
+        course.setStatus(CourseStatus.PUBLISHED);
+        User learner = loginAs("learner@class2life.com", UserRole.LEARNER);
+        when(courseRepository.findById(courseId)).thenReturn(Optional.of(course));
+        when(enrolmentRepository.existsByUserIdAndCourseId(learner.getId(), courseId)).thenReturn(true);
+        when(lessonRepository.findByCourseIdOrderBySequenceNumberAsc(courseId)).thenReturn(List.of());
+
+        courseService.getCourseDetails(courseId);
+
+        verify(courseMapper).toCourseResponse(any(Course.class), anyList(), eq(true));
+    }
+
+    @Test
+    void getCourseDetails_LearnerOnDraftCourse_ThrowsNotFound() {
+        UUID courseId = UUID.randomUUID();
+        Course course = new Course();
+        course.setId(courseId);
+        course.setStatus(CourseStatus.DRAFT);
+        loginAs("learner@class2life.com", UserRole.LEARNER);
+        when(courseRepository.findById(courseId)).thenReturn(Optional.of(course));
+
+        ApiException ex = assertThrows(ApiException.class, () -> courseService.getCourseDetails(courseId));
+        assertEquals(ErrorCode.COURSE_NOT_FOUND, ex.getErrorCode());
+    }
+
+    @Test
+    void getCourseDetails_UnknownCourse_ThrowsNotFound() {
+        UUID courseId = UUID.randomUUID();
+        when(courseRepository.findById(courseId)).thenReturn(Optional.empty());
+
+        ApiException ex = assertThrows(ApiException.class, () -> courseService.getCourseDetails(courseId));
+        assertEquals(ErrorCode.COURSE_NOT_FOUND, ex.getErrorCode());
+    }
+
+    @Test
+    void updateCourse_NotOwner_ThrowsForbidden() {
+        UUID courseId = UUID.randomUUID();
+        User owner = new User();
+        owner.setId(UUID.randomUUID());
+        Course course = new Course();
+        course.setId(courseId);
+        course.setInstructor(owner);
+        loginAs("other@class2life.com", UserRole.INSTRUCTOR);
+        when(courseRepository.findById(courseId)).thenReturn(Optional.of(course));
+
+        UpdateCourseRequest request = new UpdateCourseRequest("Hijacked", "x", "y", null, List.of());
+        ApiException ex = assertThrows(ApiException.class, () -> courseService.updateCourse(courseId, request));
+        assertEquals(ErrorCode.FORBIDDEN, ex.getErrorCode());
+        verify(courseRepository, never()).save(any(Course.class));
+    }
+
+    @Test
+    void changeCourseStatus_NotOwner_ThrowsForbidden() {
+        UUID courseId = UUID.randomUUID();
+        User owner = new User();
+        owner.setId(UUID.randomUUID());
+        Course course = new Course();
+        course.setId(courseId);
+        course.setInstructor(owner);
+        loginAs("other@class2life.com", UserRole.INSTRUCTOR);
+        when(courseRepository.findById(courseId)).thenReturn(Optional.of(course));
+
+        ApiException ex = assertThrows(ApiException.class,
+                () -> courseService.changeCourseStatus(courseId, CourseStatus.HIDDEN));
+        assertEquals(ErrorCode.FORBIDDEN, ex.getErrorCode());
+        verify(courseRepository, never()).save(any(Course.class));
+    }
+
+    // Puts a user with this email and role into the security context and the user repository mock
+    private User loginAs(String email, UserRole role) {
+        User user = new User();
+        user.setId(UUID.randomUUID());
+        user.setEmail(email);
+        user.setRole(role);
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(email, null, java.util.Collections.emptyList()));
+        when(userRepository.findByEmail(email)).thenReturn(Optional.of(user));
+        return user;
     }
 
     @AfterEach

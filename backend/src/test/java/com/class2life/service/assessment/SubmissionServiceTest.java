@@ -124,7 +124,7 @@ class SubmissionServiceTest {
         loginAs(learner);
         when(assignmentRepository.findById(assignmentId)).thenReturn(Optional.of(assignment));
         when(fileStorageService.uploadFile(any(), eq("submissions/" + assignmentId))).thenReturn("http://storage/report.pdf");
-        when(submissionRepository.save(any(Submission.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(submissionRepository.saveAndFlush(any(Submission.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         SubmissionResponse response = submissionService.submitFile(assignmentId, pdfFile());
 
@@ -144,7 +144,7 @@ class SubmissionServiceTest {
 
         assertEquals(ErrorCode.NOT_ENROLLED, ex.getErrorCode());
         verify(fileStorageService, never()).uploadFile(any(), any());
-        verify(submissionRepository, never()).save(any());
+        verify(submissionRepository, never()).saveAndFlush(any());
     }
 
     @Test
@@ -157,7 +157,7 @@ class SubmissionServiceTest {
                 () -> submissionService.submitFile(assignmentId, emptyFile));
 
         assertEquals(ErrorCode.INVALID_FILE, exception.getErrorCode());
-        verify(submissionRepository, never()).save(any(Submission.class));
+        verify(submissionRepository, never()).saveAndFlush(any(Submission.class));
     }
 
     @Test
@@ -183,7 +183,7 @@ class SubmissionServiceTest {
                 () -> submissionService.submitFile(assignmentId, pdfFile()));
 
         assertEquals(ErrorCode.DEADLINE_PASSED, exception.getErrorCode());
-        verify(submissionRepository, never()).save(any(Submission.class));
+        verify(submissionRepository, never()).saveAndFlush(any(Submission.class));
     }
 
     @Test

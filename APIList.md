@@ -651,6 +651,7 @@ Delete a course that has no enrolments; otherwise hide it instead. Owner or Admi
 - 403 `FORBIDDEN`
 - 404 `COURSE_NOT_FOUND`
 - 409 `COURSE_HAS_ENROLMENTS`
+- 409 `LESSON_IN_USE`: a lesson has assignments, Q&A or live sessions (hide the course instead)
 
 #### API-16: GET `/api/courses`
 
@@ -1683,7 +1684,7 @@ Mark all of the user's notifications as read.
 
 **Roles:** Teacher · **Owner:** Leader · **Source:** FE list
 
-Create a live practice session for a LIVE_PRACTICE lesson, with its breakout rooms. The host is the logged-in teacher.
+Create a live practice session for a LIVE_PRACTICE lesson, with its breakout rooms. The host is the logged-in teacher. `rooms` is optional: missing or empty gives one empty room named "Main". Each learner in `learnerIds` must be enrolled in the course and may appear in one room only; otherwise 400 `VALIDATION_ERROR` naming the learner. The response is the session only (no rooms); call API-44 for rooms and participants.
 
 | | |
 |---|---|

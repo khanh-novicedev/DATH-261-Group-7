@@ -153,7 +153,7 @@ class QuizAttemptServiceTest {
     }
 
     private void stubSave() {
-        when(quizAttemptRepository.save(any(QuizAttempt.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(quizAttemptRepository.saveAndFlush(any(QuizAttempt.class))).thenAnswer(invocation -> invocation.getArgument(0));
     }
 
     @Test
@@ -166,7 +166,7 @@ class QuizAttemptServiceTest {
                 () -> quizAttemptService.submitAttempt(assignmentId, request));
 
         assertEquals(ErrorCode.NOT_ENROLLED, ex.getErrorCode());
-        verify(quizAttemptRepository, never()).save(any());
+        verify(quizAttemptRepository, never()).saveAndFlush(any());
     }
 
     @Test
@@ -245,7 +245,7 @@ class QuizAttemptServiceTest {
                 () -> quizAttemptService.submitAttempt(assignmentId, request));
 
         assertEquals(ErrorCode.DEADLINE_PASSED, exception.getErrorCode());
-        verify(quizAttemptRepository, never()).save(any(QuizAttempt.class));
+        verify(quizAttemptRepository, never()).saveAndFlush(any(QuizAttempt.class));
     }
 
     @Test
@@ -275,7 +275,7 @@ class QuizAttemptServiceTest {
                 () -> quizAttemptService.submitAttempt(assignmentId, request));
 
         assertEquals(ErrorCode.VALIDATION_ERROR, exception.getErrorCode());
-        verify(quizAttemptRepository, never()).save(any(QuizAttempt.class));
+        verify(quizAttemptRepository, never()).saveAndFlush(any(QuizAttempt.class));
     }
 
     @Test

@@ -112,7 +112,7 @@ public class QuizAttemptService {
         attempt.setAssignment(assignment);
         attempt.setUser(learner);
         attempt.setTotalScore(BigDecimal.valueOf(totalScore));
-        QuizAttempt savedAttempt = quizAttemptRepository.save(attempt);
+        QuizAttempt savedAttempt = quizAttemptRepository.saveAndFlush(attempt);
 
         return quizMapper.toQuizAttemptResponse(savedAttempt, maxScoreOf(questions), assignment.getPassScore());
     }
