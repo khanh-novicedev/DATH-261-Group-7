@@ -1,5 +1,6 @@
-import { useNavigate, useParams } from 'react-router-dom'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { CalendarClock, MessageSquare, StickyNote as StickyIcon } from 'lucide-react'
+import { errorMessage } from '@shared/api'
 import { Banner, Breadcrumb, Button, Card, CardTitle, IconStat, PageHeading } from '@shared/components'
 import { useAsync } from '@shared/hooks'
 import { cn } from '@shared/utils'
@@ -8,9 +9,13 @@ import { noteBg } from './noteColors'
 
 export function SessionHistoryPage() {
   const { sessionId = '' } = useParams()
+  const [params] = useSearchParams()
+  const courseId = params.get('courseId')
+  const query = courseId ? `?courseId=${courseId}` : ''
   const navigate = useNavigate()
-  const { data, loading } = useAsync(() => getSessionHistory(sessionId), [sessionId])
+  const { data, loading, error } = useAsync(() => getSessionHistory(sessionId, courseId), [sessionId, courseId])
 
+  if (error) return <Banner tone="danger">{errorMessage(error)}</Banner>
   if (loading || !data) return <p className="text-sm text-slate-500">Loading…</p>
   const { session } = data
   const chat = data.messages.filter((m) => !m.isBroadcast)
@@ -19,12 +24,17 @@ export function SessionHistoryPage() {
   return (
     <div className="space-y-4">
       <Breadcrumb
-        items={[{ label: session.courseTitle, to: `/student/courses/${session.courseId}` }, { label: `Lesson ${session.lessonSequence} · Session history` }]}
+        items={[
+          session.courseId && session.courseTitle
+            ? { label: session.courseTitle, to: `/student/courses/${session.courseId}` }
+            : { label: 'My Courses', to: '/student/courses' },
+          { label: 'Session history' },
+        ]}
       />
       <PageHeading
         title={session.title}
-        subtitle={`${data.roomName} · Ended`}
-        actions={!data.feedbackSent && <Button onClick={() => navigate(`/student/live/${sessionId}/feedback`)}>Give feedback</Button>}
+        subtitle={[data.roomName, 'Ended'].filter(Boolean).join(' · ')}
+        actions={!data.feedbackSent && <Button onClick={() => navigate(`/student/live/${sessionId}/feedback${query}`)}>Give feedback</Button>}
       />
       {!data.feedbackSent && <Banner tone="warning">You have not sent feedback for this session yet.</Banner>}
 
@@ -34,11 +44,6 @@ export function SessionHistoryPage() {
             <CardTitle>Final whiteboard</CardTitle>
           </div>
           <div className="relative overflow-x-auto border-t border-slate-100" style={{ height: boardHeight }}>
-            {data.columns.map((col, i) => (
-              <span key={col} className="absolute top-5 text-xs font-medium uppercase text-slate-500" style={{ left: 24 + i * 200 }}>
-                {col}
-              </span>
-            ))}
             {data.finalNotes.map((n) => (
               <div
                 key={n.id}

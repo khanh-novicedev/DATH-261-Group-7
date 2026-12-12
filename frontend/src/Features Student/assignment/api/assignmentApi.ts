@@ -1,33 +1,51 @@
-import { mockResponse } from '@shared/utils'
+import { apiClient, findLessonAssignment, unwrap } from '@shared/api'
 import type { FileAssignment, Submission } from '../types'
 
-export function getAssignment(id: string): Promise<FileAssignment> {
-  return mockResponse({
-    id,
-    title: 'Assignment title',
-    instructions: 'Content',
-    gradingCriteria: 'Grading criteria',
-    deadline: new Date(Date.now() + (id === 'a-overdue' ? -2 : 9) * 24 * 3_600_000).toISOString(),
-    courseId: 'c-1',
-    courseTitle: 'Course title',
-    lessonSequence: 6,
-  })
+interface SubmissionResult {
+  score: number | null
+  submittedAt: string
+  fileUrl: string | null
+  feedback: string | null
+  gradedAt: string | null
 }
 
-export function getMySubmission(id: string): Promise<Submission> {
-  if (id === 'a-graded') {
-    return mockResponse({
-      status: 'GRADED' as const,
-      fileName: 'file-name.pdf',
-      submittedAt: new Date(Date.now() - 3 * 86_400_000).toISOString(),
-      score: 8,
-      feedback: 'Feedback',
-    })
+const fileNameOf = (url: string) => decodeURIComponent(url.slice(url.lastIndexOf('/') + 1))
+
+function toSubmission(result: SubmissionResult): Submission {
+  return {
+    status: result.gradedAt ? 'GRADED' : 'SUBMITTED',
+    fileName: result.fileUrl ? fileNameOf(result.fileUrl) : undefined,
+    fileUrl: result.fileUrl ?? undefined,
+    submittedAt: result.submittedAt,
+    score: result.score ?? undefined,
+    feedback: result.feedback ?? undefined,
   }
-  return mockResponse({ status: 'NOT_SUBMITTED' as const })
 }
 
-export function submitFile(id: string, file: File): Promise<Submission> {
-  void id
-  return mockResponse({ status: 'SUBMITTED' as const, fileName: file.name, submittedAt: new Date().toISOString() }, 400)
+export async function getAssignment(assignmentId: string, lessonId: string | null): Promise<FileAssignment> {
+  const [assignment, results] = await Promise.all([
+    lessonId ? findLessonAssignment(lessonId, assignmentId) : undefined,
+    unwrap<{ items: SubmissionResult[] }>(apiClient.get(`/assignments/${assignmentId}/results`)),
+  ])
+  if (!assignment) throw new Error('Open this assignment from the course syllabus.')
+  const [latest] = results.items
+  return {
+    id: assignment.id,
+    title: assignment.title,
+    instructions: assignment.instructions ?? null,
+    deadline: assignment.deadline,
+    latestSubmission: latest ? toSubmission(latest) : null,
+  }
+}
+
+export async function submitFile(assignmentId: string, file: File): Promise<Submission> {
+  const form = new FormData()
+  form.append('file', file)
+  // apiClient sends JSON by default, and axios would then turn the FormData into JSON.
+  const created = await unwrap<{ fileUrl: string; submittedAt: string }>(
+    apiClient.post(`/assignments/${assignmentId}/submissions`, form, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    }),
+  )
+  return { status: 'SUBMITTED', fileName: file.name, fileUrl: created.fileUrl, submittedAt: created.submittedAt }
 }

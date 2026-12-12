@@ -1,41 +1,42 @@
-import { mockResponse } from '@shared/utils'
-import type { Quiz, QuizAnswers, QuizAttempt } from '../types'
+import { apiClient, findLessonAssignment, unwrap } from '@shared/api'
+import type { Quiz, QuizAnswers, QuizAttempt, QuizQuestion } from '../types'
 
-const makeQuestions = (count: number) =>
-  Array.from({ length: count }, (_, i) => ({
-    id: `q-${i + 1}`,
-    content: 'Question content',
-    points: 1,
-    options: ['A', 'B', 'C', 'D'].map((letter) => ({ id: `q-${i + 1}-${letter}`, content: 'Answer' })),
-  }))
-
-const attempts = new Map<string, QuizAttempt>([
-  ['a-3', { totalScore: 8, maxScore: 10, passed: true, attemptedAt: new Date(Date.now() - 86_400_000).toISOString() }],
-])
-
-export function getQuiz(assignmentId: string): Promise<Quiz> {
-  const count = assignmentId === 'a-3' ? 10 : 15
-  return mockResponse({
-    id: assignmentId,
-    title: 'Quiz title',
-    instructions: 'Instructions',
-    courseId: 'c-1',
-    courseTitle: 'Course title',
-    lessonSequence: Number(assignmentId.replace(/\D/g, '')) || 8,
-    passScore: Math.ceil(count * 0.6),
-    questions: makeQuestions(count),
-    attempt: attempts.get(assignmentId) ?? null,
-  })
+interface QuizResults {
+  passScore: number | null
+  items: { score: number; maxScore: number; submittedAt: string }[]
 }
 
-export function submitQuiz(assignmentId: string, answers: QuizAnswers, total: number): Promise<QuizAttempt> {
-  const totalScore = Object.keys(answers).length
-  const attempt: QuizAttempt = {
-    totalScore,
-    maxScore: total,
-    passed: totalScore >= Math.ceil(total * 0.6),
-    attemptedAt: new Date().toISOString(),
+function latestAttempt(results: QuizResults): QuizAttempt | null {
+  const [latest] = results.items
+  if (!latest) return null
+  return {
+    totalScore: latest.score,
+    maxScore: latest.maxScore,
+    passed: results.passScore === null || latest.score >= results.passScore,
+    attemptedAt: latest.submittedAt,
   }
-  attempts.set(assignmentId, attempt)
-  return mockResponse(attempt)
+}
+
+export async function getQuiz(assignmentId: string, lessonId: string | null): Promise<Quiz> {
+  const [data, assignment, results] = await Promise.all([
+    unwrap<{ questions: QuizQuestion[] } | QuizQuestion[]>(apiClient.get(`/assignments/${assignmentId}/questions`)),
+    lessonId ? findLessonAssignment(lessonId, assignmentId) : undefined,
+    unwrap<QuizResults>(apiClient.get(`/assignments/${assignmentId}/results`)),
+  ])
+  return {
+    id: assignmentId,
+    title: assignment?.title ?? 'Quiz',
+    deadline: assignment?.deadline ?? null,
+    passScore: assignment?.passScore ?? null,
+    questions: Array.isArray(data) ? data : data.questions,
+    previousAttempt: latestAttempt(results),
+  }
+}
+
+export function submitQuiz(quiz: Quiz, answers: QuizAnswers): Promise<QuizAttempt> {
+  // The backend rejects an empty answers list, so every question is sent, unanswered ones with no option.
+  const body = {
+    answers: quiz.questions.map((q) => ({ questionId: q.id, selectedOptionIds: answers[q.id] ? [answers[q.id]] : [] })),
+  }
+  return unwrap(apiClient.post(`/assignments/${quiz.id}/attempts`, body))
 }

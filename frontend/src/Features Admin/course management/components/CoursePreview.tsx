@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Video,
   FileText,
@@ -8,8 +8,44 @@ import {
   BookOpen,
   User,
   Circle,
+  ArrowLeft,
+  ExternalLink,
+  Calendar,
+  ChevronDown,
+  ChevronRight,
 } from 'lucide-react';
+import type { AssignmentDto, QnaThreadDto } from '@shared/api';
 import { Course, Lesson, LessonType } from '../types';
+
+function formatDate(dateStr?: string): string {
+  if (!dateStr) return '—';
+  const parsed = new Date(dateStr);
+  if (Number.isNaN(parsed.getTime())) return dateStr;
+  return parsed.toLocaleDateString('en-US', {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+  });
+}
+
+function formatDateTime(value?: string | null): string {
+  if (!value) return 'Not set';
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return value;
+  return parsed.toLocaleString([], {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  });
+}
+
+function timeAgo(iso: string): string {
+  const min = Math.round((Date.now() - new Date(iso).getTime()) / 60_000);
+  if (min < 1) return 'Just now';
+  if (min < 60) return `${min} min ago`;
+  const hrs = Math.round(min / 60);
+  if (hrs < 24) return `${hrs} h ago`;
+  return new Date(iso).toLocaleDateString();
+}
 
 interface CoursePreviewProps {
   course: Course;
@@ -17,6 +53,12 @@ interface CoursePreviewProps {
   onToggleStatus: (course: Course) => void;
   onDelete: (course: Course) => void;
   onViewMetrics?: (course: Course) => void;
+  assignmentsByLessonId?: Record<string, AssignmentDto[]>;
+  qnaByLessonId?: Record<string, QnaThreadDto[]>;
+  loadingLessonId?: string | null;
+  assignmentErrorByLessonId?: Record<string, string>;
+  qnaErrorByLessonId?: Record<string, string>;
+  onLoadLessonDetails?: (lessonId: string) => void;
 }
 
 export const CoursePreview: React.FC<CoursePreviewProps> = ({
@@ -25,9 +67,32 @@ export const CoursePreview: React.FC<CoursePreviewProps> = ({
   onToggleStatus,
   onDelete,
   onViewMetrics,
+  assignmentsByLessonId = {},
+  qnaByLessonId = {},
+  loadingLessonId = null,
+  assignmentErrorByLessonId = {},
+  qnaErrorByLessonId = {},
+  onLoadLessonDetails,
 }) => {
-  const isPublished = course.status === 'Published';
+  const isPublished = course.status === 'PUBLISHED';
   const lessons = course.lessons || [];
+  const totalLessons = lessons.length || course.lessonCount || 0;
+
+  const [expandedLessonId, setExpandedLessonId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setExpandedLessonId(null);
+  }, [course.id]);
+
+  const handleToggleLesson = (lessonId: string) => {
+    if (expandedLessonId === lessonId) {
+      setExpandedLessonId(null);
+      return;
+    }
+
+    setExpandedLessonId(lessonId);
+    onLoadLessonDetails?.(lessonId);
+  };
 
   const getLessonIcon = (type: LessonType) => {
     switch (type) {
@@ -49,7 +114,7 @@ export const CoursePreview: React.FC<CoursePreviewProps> = ({
   return (
     <div className="space-y-6 animate-in fade-in duration-200">
       {/* Breadcrumb */}
-      <nav className="flex items-center gap-2 text-sm">
+      {/* <nav className="flex items-center gap-2 text-sm">
         <button
           type="button"
           onClick={onBack}
@@ -59,18 +124,35 @@ export const CoursePreview: React.FC<CoursePreviewProps> = ({
         </button>
         <span className="text-slate-400 font-medium">&gt;</span>
         <span className="text-slate-900 font-medium">Course Preview</span>
-      </nav>
+      </nav> */}
+      {/* Back to Courses Button */}
+      <div>
+        <button
+          type="button"
+          onClick={onBack}
+          className="inline-flex items-center gap-2 px-3.5 py-2 bg-white border border-slate-200 rounded-lg text-sm font-medium text-slate-800 shadow-2xs hover:bg-slate-50 transition-colors cursor-pointer"
+        >
+          <ArrowLeft className="w-4 h-4 text-slate-600" />
+          <span>Back to Courses</span>
+        </button>
+      </div>
 
       {/* Header and Toolbar */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         {/* Course Info */}
         <div>
-          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">
-            {course.title}
-          </h1>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-2xl font-bold text-slate-900 tracking-tight">
+              {course.title}
+            </h1>
+            {course.category && (
+              <span className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-700 border border-slate-200">
+                {course.category}
+              </span>
+            )}
+          </div>
           <p className="text-sm text-slate-500 mt-1">
-            {course.instructor} · {lessons.length} lessons ·{' '}
-            {course.livePracticesCount || 1} live practice
+            {course.instructor}
           </p>
         </div>
 
@@ -145,30 +227,208 @@ export const CoursePreview: React.FC<CoursePreviewProps> = ({
             </div>
 
             <div className="divide-y divide-slate-100">
-              {lessons.map((lesson: Lesson) => (
-                <div
-                  key={lesson.id}
-                  className="px-6 py-3.5 flex items-center justify-between gap-4 hover:bg-slate-50/60 transition-colors"
-                >
-                  <div className="flex items-center gap-3.5 min-w-0">
-                    <Circle className="w-4 h-4 text-slate-300 shrink-0" />
-                    <div className="p-1 rounded-md bg-slate-50 shrink-0">
-                      {getLessonIcon(lesson.type)}
-                    </div>
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-slate-900 truncate">
-                        Lesson {lesson.lessonNumber} · {lesson.title}
-                      </p>
-                      <p className="text-xs text-slate-500">
-                        {lesson.durationOrMeta}
-                      </p>
-                    </div>
+              {lessons.map((lesson: Lesson) => {
+                const isExpanded = expandedLessonId === lesson.id;
+                const lessonAssignments = assignmentsByLessonId[lesson.id];
+                const lessonQna = qnaByLessonId[lesson.id];
+                const isLoadingDetails = loadingLessonId === lesson.id;
+                const assignmentError = assignmentErrorByLessonId[lesson.id];
+                const qnaError = qnaErrorByLessonId[lesson.id];
+
+                return (
+                  <div key={lesson.id} className="transition-colors">
+                    <button
+                      type="button"
+                      onClick={() => void handleToggleLesson(lesson.id)}
+                      aria-expanded={isExpanded}
+                      className="w-full px-6 py-3.5 flex items-center justify-between gap-4 hover:bg-slate-50/60 transition-colors text-left cursor-pointer"
+                    >
+                      <div className="flex items-center gap-3.5 min-w-0">
+                        <Circle className="w-4 h-4 text-slate-300 shrink-0" />
+                        <div className="p-1 rounded-md bg-slate-50 shrink-0">
+                          {getLessonIcon(lesson.type)}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium text-slate-900 truncate">
+                            Lesson {lesson.lessonNumber}: {lesson.title}
+                          </p>
+                          <p className="text-xs text-slate-500">
+                            {lesson.type}
+                            {lessonAssignments !== undefined && (
+                              <span>
+                                {' · '}
+                                {lessonAssignments.length} assignment
+                                {lessonAssignments.length === 1 ? '' : 's'}
+                              </span>
+                            )}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-3 shrink-0">
+                        {lesson.contentUrl && (
+                          <a
+                            href={lesson.contentUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={(e) => e.stopPropagation()}
+                            className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700 hover:underline"
+                          >
+                            <span>Content</span>
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        )}
+                        {lesson.updatedAt && (
+                          <span className="text-xs text-slate-400 font-normal">
+                            {formatDate(lesson.updatedAt)}
+                          </span>
+                        )}
+                        {isExpanded ? (
+                          <ChevronDown className="w-4 h-4 text-slate-400" />
+                        ) : (
+                          <ChevronRight className="w-4 h-4 text-slate-400" />
+                        )}
+                      </div>
+                    </button>
+
+                    {isExpanded && (
+                      <div className="px-6 pb-4 pt-1 bg-slate-50/50 border-t border-slate-100">
+                        <div className="pl-7 space-y-2.5">
+                          <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                            Assignments &amp; Quizzes
+                            {lessonAssignments !== undefined
+                              ? ` (${lessonAssignments.length})`
+                              : ''}
+                          </h3>
+
+                          {assignmentError && (
+                            <p className="text-xs text-red-600" role="alert">
+                              {assignmentError}
+                            </p>
+                          )}
+
+                          {isLoadingDetails ? (
+                            <p className="text-xs text-slate-500">
+                              Loading assignments &amp; quizzes...
+                            </p>
+                          ) : lessonAssignments && lessonAssignments.length === 0 ? (
+                            <p className="text-xs text-slate-500">
+                              No assignments or quizzes attached to this lesson yet.
+                            </p>
+                          ) : lessonAssignments ? (
+                            <ul className="space-y-2">
+                              {lessonAssignments.map((item) => (
+                                <li
+                                  key={item.id}
+                                  className="bg-white border border-slate-200 rounded-lg px-3.5 py-2.5 space-y-1"
+                                >
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="text-sm font-medium text-slate-900">
+                                      {item.title}
+                                    </span>
+                                    <span className="px-2 py-0.5 rounded text-[11px] font-medium bg-slate-100 text-slate-700 border border-slate-200 shrink-0">
+                                      {item.type === 'QUIZ'
+                                        ? 'Quiz'
+                                        : 'File Assignment'}
+                                    </span>
+                                  </div>
+                                  <p className="text-xs text-slate-500">
+                                    {item.type === 'QUIZ' && item.passScore != null
+                                      ? `Pass score: ${item.passScore} · `
+                                      : ''}
+                                    Due: {formatDateTime(item.deadline)}
+                                  </p>
+                                  {item.instructions && (
+                                    <p className="text-xs text-slate-600 pt-0.5">
+                                      {item.instructions}
+                                    </p>
+                                  )}
+                                </li>
+                              ))}
+                            </ul>
+                          ) : null}
+
+                          {/* Lesson Q&A (API-33) */}
+                          <div className="pt-2 space-y-2">
+                            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                              Lesson Q&amp;A
+                              {lessonQna !== undefined ? ` (${lessonQna.length})` : ''}
+                            </h3>
+
+                            {qnaError && (
+                              <p className="text-xs text-red-600" role="alert">
+                                {qnaError}
+                              </p>
+                            )}
+
+                            {isLoadingDetails ? (
+                              <p className="text-xs text-slate-500">
+                                Loading Q&amp;A...
+                              </p>
+                            ) : lessonQna && lessonQna.length === 0 ? (
+                              <p className="text-xs text-slate-500">
+                                No Q&amp;A threads in this lesson yet.
+                              </p>
+                            ) : lessonQna ? (
+                              <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+                                {lessonQna.map((thread) => (
+                                  <article
+                                    key={thread.id}
+                                    className="bg-white border border-slate-200 rounded-lg p-3 space-y-2"
+                                  >
+                                    <div>
+                                      <p className="text-xs font-semibold text-slate-900">
+                                        {thread.author.fullName}
+                                        {thread.author.role === 'INSTRUCTOR'
+                                          ? ' · Instructor'
+                                          : ''}
+                                      </p>
+                                      <p className="text-[11px] text-slate-400">
+                                        {timeAgo(thread.createdAt)}
+                                      </p>
+                                    </div>
+                                    <p className="text-xs text-slate-700 whitespace-pre-wrap">
+                                      {thread.content}
+                                    </p>
+
+                                    {thread.replies.length > 0 && (
+                                      <div className="space-y-1.5 pl-3 border-l-2 border-slate-200">
+                                        {thread.replies.map((reply) => (
+                                          <div
+                                            key={reply.id}
+                                            className="bg-slate-50 border border-slate-200/80 rounded-md px-2.5 py-1.5"
+                                          >
+                                            <p className="text-[11px] font-semibold text-slate-800">
+                                              {reply.author.fullName}
+                                              {reply.author.role === 'INSTRUCTOR'
+                                                ? ' · Instructor'
+                                                : ''}{' '}
+                                              <span className="font-normal text-slate-400">
+                                                · {timeAgo(reply.createdAt)}
+                                              </span>
+                                            </p>
+                                            <p className="text-xs text-slate-700 mt-0.5 whitespace-pre-wrap">
+                                              {reply.content}
+                                            </p>
+                                          </div>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </article>
+                                ))}
+                              </div>
+                            ) : null}
+                          </div>
+                        </div>
+                      </div>
+                    )}
                   </div>
-                  <span className="text-xs text-slate-400 shrink-0 font-normal">
-                    {lesson.isUnlocked ? 'Unlocked' : 'Locked'}
-                  </span>
+                );
+              })}
+              {lessons.length === 0 && (
+                <div className="px-6 py-8 text-center text-sm text-slate-400">
+                  No lessons available in this course.
                 </div>
-              ))}
+              )}
             </div>
           </div>
 
@@ -176,27 +436,21 @@ export const CoursePreview: React.FC<CoursePreviewProps> = ({
           <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-2xs space-y-2.5">
             <h2 className="text-base font-bold text-slate-900">Description</h2>
             <p className="text-sm text-slate-600 leading-relaxed">
-              {course.description ||
-                "This course is designed to provide a comprehensive overview of the platform's core features and best practices for course creation. It covers everything from setting up your first lesson to managing advanced user permissions."}
+              {course.description || 'No description provided.'}
             </p>
           </div>
 
-          {/* Prerequisites Card */}
-          <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-2xs space-y-2.5">
-            <h2 className="text-base font-bold text-slate-900">Prerequisites</h2>
-            <div className="text-sm text-slate-600 space-y-1.5 leading-relaxed">
-              {course.prerequisites && course.prerequisites.length > 0 ? (
-                course.prerequisites.map((req, idx) => (
+          {/* Prerequisites Card (only when provided) */}
+          {course.prerequisites && course.prerequisites.length > 0 && (
+            <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-2xs space-y-2.5">
+              <h2 className="text-base font-bold text-slate-900">Prerequisites</h2>
+              <div className="text-sm text-slate-600 space-y-1.5 leading-relaxed">
+                {course.prerequisites.map((req, idx) => (
                   <p key={idx}>• {req}</p>
-                ))
-              ) : (
-                <p>
-                  • Basic understanding of course management systems • Access to the
-                  admin dashboard • Familiarity with user roles and permissions
-                </p>
-              )}
+                ))}
+              </div>
             </div>
-          </div>
+          )}
         </div>
 
         {/* Right Column: Aside Cards (4/12) */}
@@ -213,15 +467,27 @@ export const CoursePreview: React.FC<CoursePreviewProps> = ({
             <div className="space-y-3 pt-1">
               <div className="flex items-center gap-3 text-sm text-slate-700">
                 <BookOpen className="w-4 h-4 text-slate-500 shrink-0" />
-                <span>{lessons.length} lessons</span>
+                <span>{totalLessons} lessons</span>
               </div>
               <div className="flex items-center gap-3 text-sm text-slate-700">
                 <Users className="w-4 h-4 text-slate-500 shrink-0" />
-                <span>{course.livePracticesCount || 1} live practice</span>
+                <span>{course.livePracticesCount ?? 0} live practice</span>
               </div>
+              {course.createdAt && (
+                <div className="flex items-center gap-3 text-sm text-slate-700">
+                  <Calendar className="w-4 h-4 text-slate-500 shrink-0" />
+                  <span>Created {formatDate(course.createdAt)}</span>
+                </div>
+              )}
+              {course.updatedAt && (
+                <div className="flex items-center gap-3 text-sm text-slate-700">
+                  <Calendar className="w-4 h-4 text-slate-500 shrink-0" />
+                  <span>Updated {formatDate(course.updatedAt)}</span>
+                </div>
+              )}
               <div className="flex items-center gap-3 text-sm text-slate-700">
                 <User className="w-4 h-4 text-slate-500 shrink-0" />
-                <span>{course.studentCount || 0} students</span>
+                <span>{course.enrolments || course.studentCount || 0} students</span>
               </div>
             </div>
           </div>
@@ -231,7 +497,7 @@ export const CoursePreview: React.FC<CoursePreviewProps> = ({
             <div>
               <h2 className="text-lg font-bold text-slate-900">Course forum</h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                {course.forumThreadsCount || 0} threads ·{' '}
+                {course.forumThreadsCount || 0} threads  {' '}
                 {course.unansweredThreadsCount || 0} unanswered
               </p>
             </div>

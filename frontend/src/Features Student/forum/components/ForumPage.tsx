@@ -45,7 +45,7 @@ export function ForumPage() {
             <p className="p-8 text-center text-sm text-slate-500">No threads here yet.</p>
           ) : (
             f.visible.map((t) => (
-              <ThreadRow key={t.id} thread={t} onReport={() => setReporting({ type: 'FORUM_THREAD', id: t.id, preview: t.title })} />
+              <ThreadRow key={t.id} thread={t} onReport={() => setReporting({ type: 'QNA', id: t.id, preview: t.title })} />
             ))
           )}
           <nav aria-label="Pagination" className="flex justify-center py-3">

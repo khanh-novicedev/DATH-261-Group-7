@@ -38,6 +38,7 @@ export function AppRoutes() {
       <Route path="/auth" element={<AuthenPage />} />
       <Route path="/login" element={<AuthenPage initialMode="login" />} />
       <Route path="/signup" element={<AuthenPage initialMode="signup" />} />
+      <Route path="/reset-password" element={<AuthenPage initialMode="reset-confirm" />} />
 
       {/* Shared profile page for every user role */}
       <Route path="/profile" element={<ProfilePage />} />

@@ -1,13 +1,23 @@
 import { useMemo, useState } from "react";
+import {
+  errorMessage,
+  getCourseProgress,
+  type CourseProgressDto,
+} from "@shared/api";
 import { BookIcon, ChevronRightIcon, UserIcon, UsersIcon } from "./Icons";
 import { LessonRow } from "./LessonRow";
-import type { Course, Lesson } from "../types/course";
+import type { Course, Lesson, TeacherCourseStatus } from "../types/course";
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 interface CoursePageViewProps {
   course: Course;
   onBack: () => void;
+  onEditCourse: () => void;
+  onDeleteCourse: () => void;
+  onChangeStatus: (status: TeacherCourseStatus) => void;
+  isUpdatingStatus?: boolean;
+  actionError?: string;
   hasForum: boolean;
   onCreateForum: () => void;
   onOpenForum: () => void;
@@ -20,6 +30,11 @@ interface CoursePageViewProps {
 export function CoursePageView({
   course,
   onBack,
+  onEditCourse,
+  onDeleteCourse,
+  onChangeStatus,
+  isUpdatingStatus,
+  actionError,
   onNewLesson,
   onOpenLesson,
   onEditLesson,
@@ -29,6 +44,33 @@ export function CoursePageView({
   onOpenForum,
 }: CoursePageViewProps) {
   const [query, setQuery] = useState("");
+  const [learnerIdInput, setLearnerIdInput] = useState("");
+  const [learnerProgress, setLearnerProgress] =
+    useState<CourseProgressDto | null>(null);
+  const [progressLoading, setProgressLoading] = useState(false);
+  const [progressError, setProgressError] = useState("");
+
+  const handleCheckLearnerProgress = async (
+    event: React.FormEvent<HTMLFormElement>,
+  ) => {
+    event.preventDefault();
+    const trimmed = learnerIdInput.trim();
+    if (!trimmed) {
+      setProgressError("Enter a learner user ID.");
+      return;
+    }
+    setProgressLoading(true);
+    setProgressError("");
+    setLearnerProgress(null);
+    try {
+      const progress = await getCourseProgress(course.id, trimmed);
+      setLearnerProgress(progress);
+    } catch (err: unknown) {
+      setProgressError(errorMessage(err));
+    } finally {
+      setProgressLoading(false);
+    }
+  };
 
   const lessonCount = course.lessons.length;
   const liveCount = course.lessons.filter((l) => l.type === "live").length;
@@ -62,8 +104,42 @@ export function CoursePageView({
             {course.instructor} · {plural(lessonCount, "lesson")} · {liveCount}{" "}
             live practice
           </p>
+          <span
+            className={`td-course-status td-course-status--${(course.status ?? "DRAFT").toLowerCase()}`}
+          >
+            {(course.status ?? "DRAFT").toLowerCase()}
+          </span>
         </div>
         <div className="td-topbar__actions">
+          <label className="td-course-status-control">
+            <span>Course status</span>
+            <select
+              className="td-course-status-select"
+              value={course.status ?? "DRAFT"}
+              disabled={isUpdatingStatus}
+              onChange={(event) =>
+                onChangeStatus(event.target.value as TeacherCourseStatus)
+              }
+            >
+              <option value="DRAFT">Draft</option>
+              <option value="PUBLISHED">Published</option>
+              <option value="HIDDEN">Hidden</option>
+            </select>
+          </label>
+          <button
+            type="button"
+            className="td-btn td-btn--outline"
+            onClick={onEditCourse}
+          >
+            Edit course
+          </button>
+          <button
+            type="button"
+            className="td-btn td-btn--danger"
+            onClick={onDeleteCourse}
+          >
+            Delete course
+          </button>
           <button
             type="button"
             className="td-btn td-btn--primary"
@@ -81,6 +157,12 @@ export function CoursePageView({
           />
         </div>
       </div>
+
+      {actionError && (
+        <p className="td-course-action-error" role="alert">
+          {actionError}
+        </p>
+      )}
 
       <div className="td-course-body">
         <section
@@ -135,6 +217,12 @@ export function CoursePageView({
             <p className="td-stat">
               <UserIcon size={16} /> {plural(course.students, "student")}
             </p>
+            {course.completionRate !== undefined && (
+              <p className="td-stat">
+                Completion: {Math.round(course.completionRate * 100)}% (
+                {course.completedStudents ?? 0} completed)
+              </p>
+            )}
           </section>
 
           <section
@@ -162,6 +250,54 @@ export function CoursePageView({
             >
               {hasForum ? "Open forum" : "+ Create forum"}
             </button>
+          </section>
+
+          <section
+            className="td-card td-card--padded"
+            aria-labelledby="td-learner-progress"
+          >
+            <h2 id="td-learner-progress" className="td-h3">
+              Learner progress
+            </h2>
+            <p className="td-subtitle">
+              Look up a learner&apos;s progress in this course by user ID.
+            </p>
+            <form
+              onSubmit={(e) => void handleCheckLearnerProgress(e)}
+              style={{ display: "flex", flexDirection: "column", gap: 8 }}
+            >
+              <input
+                type="text"
+                className="td-search"
+                placeholder="Learner UUID..."
+                aria-label="Learner user ID"
+                value={learnerIdInput}
+                onChange={(e) => setLearnerIdInput(e.target.value)}
+              />
+              <button
+                type="submit"
+                className="td-btn td-btn--outline td-btn--block"
+                disabled={progressLoading}
+              >
+                {progressLoading ? "Checking..." : "Check progress"}
+              </button>
+            </form>
+            {progressError && (
+              <p className="td-course-action-error" role="alert" style={{ marginTop: 8 }}>
+                {progressError}
+              </p>
+            )}
+            {learnerProgress && (
+              <div style={{ marginTop: 10, fontSize: "0.9rem" }}>
+                <p className="td-stat">
+                  Status: <strong>{learnerProgress.completionStatus}</strong>
+                </p>
+                <p className="td-stat">
+                  Completed: <strong>{learnerProgress.completedLessons}</strong> /{" "}
+                  {learnerProgress.totalLessons} ({learnerProgress.progressPercent}%)
+                </p>
+              </div>
+            )}
           </section>
         </aside>
       </div>

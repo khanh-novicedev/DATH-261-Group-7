@@ -37,9 +37,9 @@ export type LiveSessionStatus = 'SCHEDULED' | 'ONGOING' | 'COMPLETED'
 export interface LiveSession {
   id: UUID
   title: string
-  courseId: UUID
-  courseTitle: string
-  lessonSequence: number
+  courseId: UUID | null
+  courseTitle: string | null
+  lessonSequence: number | null
   scheduledTime: string
   status: LiveSessionStatus
   myRoomId: UUID | null
@@ -53,7 +53,6 @@ export type RoomEvent =
 export interface SessionHistory {
   session: LiveSession
   roomName: string
-  columns: string[]
   finalNotes: WhiteboardNote[]
   messages: RoomMessage[]
   feedbackSent: boolean

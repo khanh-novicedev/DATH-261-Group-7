@@ -14,7 +14,9 @@ export function WaitingRoom({ session, onBack }: { session: LiveSession; onBack:
         <div className="space-y-1">
           <h1 className="text-2xl font-semibold">{session.title}</h1>
           <p className="text-sm text-slate-500">
-            {session.courseTitle} · Lesson {session.lessonSequence} · Live practice
+            {[session.courseTitle, session.lessonSequence && `Lesson ${session.lessonSequence}`, 'Live practice']
+              .filter(Boolean)
+              .join(' · ')}
           </p>
         </div>
         <div>

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ReportDialog, type ReportTarget } from "@shared/components";
 import type {
   QnaItemKind,
   QnaItemStatus,
@@ -9,11 +10,18 @@ interface QnaReportViewProps {
   items: QnaReportItem[];
   currentUser: string;
   onToggleStatus: (itemId: string) => void;
-  onReply: (itemId: string, message: string, file: File | null) => void;
+  onReply: (
+    itemId: string,
+    message: string,
+    file: File | null,
+  ) => Promise<void> | void;
 }
 
 type KindFilter = "all" | QnaItemKind;
 type StatusFilter = "all" | QnaItemStatus;
+
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const formatDate = (value: string) =>
   new Date(value).toLocaleString([], {
@@ -35,6 +43,11 @@ export function QnaReportView({
   const [search, setSearch] = useState("");
   const [replyText, setReplyText] = useState("");
   const [replyFile, setReplyFile] = useState<File | null>(null);
+  const [replyError, setReplyError] = useState("");
+  const [isSendingReply, setIsSendingReply] = useState(false);
+  const [reportingTarget, setReportingTarget] = useState<ReportTarget | null>(
+    null,
+  );
 
   const query = search.trim().toLowerCase();
 
@@ -66,14 +79,23 @@ export function QnaReportView({
     (item) => item.status === "unresolved",
   ).length;
 
-  const handleReply = (event: React.FormEvent<HTMLFormElement>) => {
+  const handleReply = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (!selectedItem || !replyText.trim() || isSendingReply) return;
 
-    if (!selectedItem || !replyText.trim()) return;
-
-    onReply(selectedItem.id, replyText.trim(), replyFile);
-    setReplyText("");
-    setReplyFile(null);
+    try {
+      setReplyError("");
+      setIsSendingReply(true);
+      await onReply(selectedItem.id, replyText.trim(), replyFile);
+      setReplyText("");
+      setReplyFile(null);
+    } catch (err: unknown) {
+      setReplyError(
+        err instanceof Error ? err.message : "Failed to post reply.",
+      );
+    } finally {
+      setIsSendingReply(false);
+    }
   };
 
   const authorLabel = (item: QnaReportItem) =>
@@ -83,13 +105,19 @@ export function QnaReportView({
     setSelectedId(item.id);
     setReplyText("");
     setReplyFile(null);
+    setReplyError("");
   };
+
+  const canReportSelected =
+    Boolean(selectedItem) &&
+    selectedItem.kind === "question" &&
+    UUID_REGEX.test(selectedItem.id);
 
   return (
     <main className="td-main td-main--course td-qna-page">
       <header className="td-qna-page__heading">
         <div>
-          <h1 className="td-h1">Q&A / Report</h1>
+          <h1 className="td-h1">Q&amp;A / Report</h1>
           <p className="td-subtitle">
             Review student questions, respond to reports, and track resolution.
           </p>
@@ -184,7 +212,11 @@ export function QnaReportView({
             ))}
 
             {filteredItems.length === 0 && (
-              <p className="td-empty">No items match these filters.</p>
+              <p className="td-empty">
+                {items.length === 0
+                  ? "No student Q&A threads across your lessons yet."
+                  : "No items match these filters."}
+              </p>
             )}
           </div>
         </section>
@@ -263,7 +295,30 @@ export function QnaReportView({
                     <article className="td-qna-reply" key={reply.id}>
                       <div className="td-qna-reply__header">
                         <strong>{reply.author}</strong>
-                        <time>{formatDate(reply.createdAt)}</time>
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 8,
+                          }}
+                        >
+                          <time>{formatDate(reply.createdAt)}</time>
+                          {UUID_REGEX.test(reply.id) && (
+                            <button
+                              type="button"
+                              className="td-forum-text-action td-forum-text-action--danger"
+                              onClick={() =>
+                                setReportingTarget({
+                                  type: "QNA",
+                                  id: reply.id,
+                                  preview: reply.message,
+                                })
+                              }
+                            >
+                              Report
+                            </button>
+                          )}
+                        </div>
                       </div>
                       <p>{reply.message}</p>
 
@@ -301,14 +356,22 @@ export function QnaReportView({
                   onChange={(event) => setReplyText(event.target.value)}
                   placeholder="Write a response..."
                   rows={3}
+                  disabled={isSendingReply}
                   required
                 />
+
+                {replyError && (
+                  <p className="td-course-action-error" role="alert">
+                    {replyError}
+                  </p>
+                )}
 
                 <div className="td-qna-reply-form__actions">
                   <label className="td-lesson-add-file">
                     {replyFile ? "Change file" : "+ Add file"}
                     <input
                       type="file"
+                      disabled={isSendingReply}
                       onChange={(event) =>
                         setReplyFile(event.currentTarget.files?.[0] ?? null)
                       }
@@ -324,26 +387,51 @@ export function QnaReportView({
                   <button
                     type="submit"
                     className="td-btn td-btn--primary"
-                    disabled={!replyText.trim()}
+                    disabled={!replyText.trim() || isSendingReply}
                   >
-                    Send reply
+                    {isSendingReply ? "Sending..." : "Send reply"}
                   </button>
                 </div>
 
-                <button
-                  type="button"
-                  className="td-btn td-btn--outline td-qna-resolve-button"
-                  onClick={() => onToggleStatus(selectedItem.id)}
-                >
-                  {selectedItem.status === "resolved"
-                    ? "Mark unresolved"
-                    : "Mark resolved"}
-                </button>
+                <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    className="td-btn td-btn--outline td-qna-resolve-button"
+                    onClick={() => onToggleStatus(selectedItem.id)}
+                  >
+                    {selectedItem.status === "resolved"
+                      ? "Mark unresolved"
+                      : "Mark resolved"}
+                  </button>
+
+                  {canReportSelected && (
+                    <button
+                      type="button"
+                      className="td-btn td-btn--danger"
+                      onClick={() =>
+                        setReportingTarget({
+                          type: "QNA",
+                          id: selectedItem.id,
+                          preview: selectedItem.content,
+                        })
+                      }
+                    >
+                      Report question
+                    </button>
+                  )}
+                </div>
               </form>
             </>
           )}
         </section>
       </div>
+
+      {/* API-36: POST /api/reports */}
+      <ReportDialog
+        title="Report Q&A post"
+        target={reportingTarget}
+        onClose={() => setReportingTarget(null)}
+      />
     </main>
   );
 }

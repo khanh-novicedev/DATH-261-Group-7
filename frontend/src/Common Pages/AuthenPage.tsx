@@ -1,13 +1,20 @@
 import React, { useState, useEffect } from 'react';
 import { useSearchParams, useNavigate, Link } from 'react-router-dom';
-import { Eye, EyeOff, CheckCircle2, ArrowLeft } from 'lucide-react';
+import { Eye, EyeOff, CheckCircle2, ArrowLeft, GraduationCap, School } from 'lucide-react';
 import { CommonHeader } from './components/LandingPageHeader';
 import { useAuth } from '@shared/context';
-import { loginApi } from '@shared/api';
+import {
+  loginApi,
+  registerApi,
+  forgotPasswordApi,
+  resetPasswordApi,
+  errorMessage,
+  type RegisterRole,
+} from '@shared/api';
 import type { UserRole } from '@shared/types';
 import axios from 'axios';
 
-export type AuthMode = 'signup' | 'login' | 'reset';
+export type AuthMode = 'signup' | 'login' | 'reset' | 'reset-confirm';
 
 interface AuthenPageProps {
   initialMode?: AuthMode;
@@ -18,28 +25,18 @@ export const AuthenPage: React.FC<AuthenPageProps> = ({ initialMode }) => {
   const navigate = useNavigate();
   const { login } = useAuth();
 
-  const queryMode = (searchParams.get('mode') as AuthMode) || initialMode || 'signup';
+  const urlToken = searchParams.get('token') ?? '';
+  const queryMode =
+    (searchParams.get('mode') as AuthMode) ||
+    (urlToken ? 'reset-confirm' : initialMode) ||
+    'signup';
   const [mode, setMode] = useState<AuthMode>(queryMode);
-
-  useEffect(() => {
-    if (searchParams.get('mode')) {
-      const q = searchParams.get('mode') as AuthMode;
-      if (['signup', 'login', 'reset'].includes(q)) {
-        setMode(q);
-      }
-    }
-  }, [searchParams]);
-
-  const switchMode = (nextMode: AuthMode) => {
-    setMode(nextMode);
-    setSearchParams({ mode: nextMode });
-    setSuccessMessage('');
-    setError('');
-  };
 
   // Form states
   const [email, setEmail] = useState('');
-  const [username, setUsername] = useState('');
+  const [fullName, setFullName] = useState('');
+  const [role, setRole] = useState<RegisterRole>('LEARNER');
+  const [resetToken, setResetToken] = useState(urlToken);
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -48,19 +45,58 @@ export const AuthenPage: React.FC<AuthenPageProps> = ({ initialMode }) => {
   const [error, setError] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
 
+  useEffect(() => {
+    const tokenParam = searchParams.get('token');
+    const modeParam = searchParams.get('mode') as AuthMode | null;
+
+    if (tokenParam) {
+      setResetToken(tokenParam);
+      setMode('reset-confirm');
+      return;
+    }
+
+    if (modeParam && ['signup', 'login', 'reset', 'reset-confirm'].includes(modeParam)) {
+      setMode(modeParam);
+    }
+  }, [searchParams]);
+
+  const switchMode = (nextMode: AuthMode) => {
+    setMode(nextMode);
+    setSearchParams({ mode: nextMode });
+    setSuccessMessage('');
+    setError('');
+    setPassword('');
+    setConfirmPassword('');
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     setSuccessMessage('');
 
-    if (!email.trim()) {
+    if (mode !== 'reset-confirm' && !email.trim()) {
       setError('Please provide an email address.');
       return;
     }
 
+    if (mode === 'reset-confirm') {
+      if (!resetToken.trim()) {
+        setError('Please enter your password reset token.');
+        return;
+      }
+      if (password.length < 8) {
+        setError('New password must be at least 8 characters long.');
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError('Passwords do not match.');
+        return;
+      }
+    }
+
     if (mode === 'signup') {
-      if (!username.trim()) {
-        setError('Please enter a username.');
+      if (!fullName.trim()) {
+        setError('Please enter your full name.');
         return;
       }
       if (password.length < 8) {
@@ -79,6 +115,59 @@ export const AuthenPage: React.FC<AuthenPageProps> = ({ initialMode }) => {
     }
 
     setIsLoading(true);
+
+    if (mode === 'signup') {
+      try {
+        const res = await registerApi({
+          fullName: fullName.trim(),
+          email: email.trim(),
+          password,
+          role,
+        });
+
+        const createdUser = res.data;
+        setSuccessMessage(
+          `Account created successfully for ${createdUser.fullName}! Redirecting to login...`,
+        );
+        setPassword('');
+        setConfirmPassword('');
+        setTimeout(() => switchMode('login'), 1500);
+      } catch (err: unknown) {
+        if (axios.isAxiosError(err) && err.response) {
+          const status = err.response.status;
+          const errorCode: string | undefined =
+            err.response.data?.errorCode ?? err.response.data?.code;
+
+          switch (status) {
+            case 400:
+              // 400 VALIDATION_ERROR: Invalid email format, password too short, or role is ADMIN.
+              console.error('[Register] 400 VALIDATION_ERROR', err.response.data);
+              setError(
+                err.response.data?.message ??
+                  'Validation error. Please verify your email format, password length (minimum 8 characters), and role.',
+              );
+              break;
+            case 409:
+              // 409 EMAIL_ALREADY_EXISTS: The provided email is already registered.
+              console.error('[Register] 409 EMAIL_ALREADY_EXISTS', err.response.data);
+              setError('The provided email is already registered. Please log in or use another email.');
+              break;
+            default:
+              console.error(`[Register] Unexpected HTTP ${status}`, errorCode, err.response.data);
+              setError(
+                err.response.data?.message ??
+                  `Registration failed (HTTP ${status}). Please try again later.`,
+              );
+          }
+        } else {
+          console.error('[Register] Network / unknown error', err);
+          setError('Unable to connect to the server. Please check your network and try again.');
+        }
+      } finally {
+        setIsLoading(false);
+      }
+      return;
+    }
 
     if (mode === 'login') {
       try {
@@ -142,15 +231,38 @@ export const AuthenPage: React.FC<AuthenPageProps> = ({ initialMode }) => {
       return;
     }
 
-    setTimeout(() => {
-      setIsLoading(false);
-      if (mode === 'signup') {
-        setSuccessMessage('Account created successfully! You can now log in.');
-        setTimeout(() => switchMode('login'), 1500);
-      } else if (mode === 'reset') {
-        setSuccessMessage('Password reset link has been dispatched to your email.');
+    if (mode === 'reset') {
+      try {
+        const res = await forgotPasswordApi({ email: email.trim() });
+        setSuccessMessage(
+          res.message || 'If the email exists, a reset link was sent.',
+        );
+      } catch (err: unknown) {
+        setError(errorMessage(err));
+      } finally {
+        setIsLoading(false);
       }
-    }, 600);
+      return;
+    }
+
+    if (mode === 'reset-confirm') {
+      try {
+        await resetPasswordApi({
+          token: resetToken.trim(),
+          newPassword: password,
+        });
+        setSuccessMessage('Password has been reset successfully! Redirecting to login...');
+        setPassword('');
+        setConfirmPassword('');
+        setResetToken('');
+        setTimeout(() => switchMode('login'), 1500);
+      } catch (err: unknown) {
+        setError(errorMessage(err));
+      } finally {
+        setIsLoading(false);
+      }
+      return;
+    }
   };
 
   return (
@@ -214,6 +326,25 @@ export const AuthenPage: React.FC<AuthenPageProps> = ({ initialMode }) => {
                   </p>
                 </>
               )}
+
+              {mode === 'reset-confirm' && (
+                <>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => switchMode('reset')}
+                      className="p-1 -ml-1 text-slate-500 hover:text-slate-800 rounded transition-colors cursor-pointer"
+                      title="Back to forgot password"
+                    >
+                      <ArrowLeft className="w-4 h-4" />
+                    </button>
+                    <h1 className="text-xl font-bold text-slate-900 tracking-tight">Set new password</h1>
+                  </div>
+                  <p className="text-sm text-slate-500">
+                    Enter your reset token and choose a new password.
+                  </p>
+                </>
+              )}
             </div>
 
             {/* Success Message Banner */}
@@ -233,35 +364,53 @@ export const AuthenPage: React.FC<AuthenPageProps> = ({ initialMode }) => {
 
             {/* Inputs Form */}
             <form onSubmit={handleSubmit} className="space-y-4">
-              {/* Email Input */}
-              <div className="space-y-1.5">
-                <label className="block text-sm font-medium text-slate-900">
-                  Email
-                </label>
-                <div className="relative">
-                  <input
-                    type="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="@example.com"
-                    required
-                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900 focus:border-transparent transition-all shadow-2xs"
-                  />
-                </div>
-              </div>
-
-              {/* Username Input (Sign up only) */}
+              {/* Role Selector (Sign up only) */}
               {mode === 'signup' && (
                 <div className="space-y-1.5">
                   <label className="block text-sm font-medium text-slate-900">
-                    Username
+                    I want to join as
+                  </label>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setRole('LEARNER')}
+                      className={`flex items-center justify-center gap-2 px-3 py-2 text-xs sm:text-sm font-medium rounded-md border transition-all cursor-pointer ${
+                        role === 'LEARNER'
+                          ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                          : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                      }`}
+                    >
+                      <GraduationCap className="w-4 h-4" />
+                      <span>Student</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRole('INSTRUCTOR')}
+                      className={`flex items-center justify-center gap-2 px-3 py-2 text-xs sm:text-sm font-medium rounded-md border transition-all cursor-pointer ${
+                        role === 'INSTRUCTOR'
+                          ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                          : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                      }`}
+                    >
+                      <School className="w-4 h-4" />
+                      <span>Teacher</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Full Name Input (Sign up only) */}
+              {mode === 'signup' && (
+                <div className="space-y-1.5">
+                  <label className="block text-sm font-medium text-slate-900">
+                    Full Name
                   </label>
                   <div className="relative">
                     <input
                       type="text"
-                      value={username}
-                      onChange={(e) => setUsername(e.target.value)}
-                      placeholder="Your preferred username"
+                      value={fullName}
+                      onChange={(e) => setFullName(e.target.value)}
+                      placeholder="e.g. Nguyen Van A"
                       required
                       className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900 focus:border-transparent transition-all shadow-2xs"
                     />
@@ -269,18 +418,41 @@ export const AuthenPage: React.FC<AuthenPageProps> = ({ initialMode }) => {
                 </div>
               )}
 
-              {/* Password Input (Login & Sign up) */}
-              {(mode === 'signup' || mode === 'login') && (
+              {/* Email Input (Not needed for reset-confirm) */}
+              {mode !== 'reset-confirm' && (
                 <div className="space-y-1.5">
                   <label className="block text-sm font-medium text-slate-900">
-                    Password
+                    Email
+                  </label>
+                  <div className="relative">
+                    <input
+                      type="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="@example.com"
+                      required
+                      className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900 focus:border-transparent transition-all shadow-2xs"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* Password Input (Login, Sign up, & Reset Confirm) */}
+              {(mode === 'signup' || mode === 'login' || mode === 'reset-confirm') && (
+                <div className="space-y-1.5">
+                  <label className="block text-sm font-medium text-slate-900">
+                    {mode === 'reset-confirm' ? 'New password' : 'Password'}
                   </label>
                   <div className="relative">
                     <input
                       type={showPassword ? 'text' : 'password'}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      placeholder={mode === 'signup' ? 'At least 8 characters' : 'Enter your password'}
+                      placeholder={
+                        mode === 'signup' || mode === 'reset-confirm'
+                          ? 'At least 8 characters'
+                          : 'Enter your password'
+                      }
                       required
                       className="w-full pl-3 pr-10 py-2 text-sm bg-white border border-slate-300 rounded-md text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900 focus:border-transparent transition-all shadow-2xs"
                     />
@@ -295,8 +467,8 @@ export const AuthenPage: React.FC<AuthenPageProps> = ({ initialMode }) => {
                 </div>
               )}
 
-              {/* Confirm Password Input (Sign up only) */}
-              {mode === 'signup' && (
+              {/* Confirm Password Input (Sign up & Reset Confirm) */}
+              {(mode === 'signup' || mode === 'reset-confirm') && (
                 <div className="space-y-1.5">
                   <label className="block text-sm font-medium text-slate-900">
                     Confirm password
@@ -321,7 +493,7 @@ export const AuthenPage: React.FC<AuthenPageProps> = ({ initialMode }) => {
                 </div>
               )}
 
-              {/* Action Button Section matching Figma (justify-end, bg-slate/900) */}
+              {/* Action Button Section */}
               <div className="pt-2 flex items-center justify-end">
                 <button
                   type="submit"
@@ -334,6 +506,8 @@ export const AuthenPage: React.FC<AuthenPageProps> = ({ initialMode }) => {
                     ? 'Sign up'
                     : mode === 'login'
                     ? 'Log in'
+                    : mode === 'reset-confirm'
+                    ? 'Reset password'
                     : 'Send reset link'}
                 </button>
               </div>
@@ -356,6 +530,31 @@ export const AuthenPage: React.FC<AuthenPageProps> = ({ initialMode }) => {
             )}
 
             {mode === 'reset' && (
+              <div className="pt-2 border-t border-slate-100 text-center space-y-1.5">
+                <p className="text-xs text-slate-500">
+                  Already have a reset token?{' '}
+                  <button
+                    type="button"
+                    onClick={() => switchMode('reset-confirm')}
+                    className="text-blue-600 hover:underline font-semibold cursor-pointer"
+                  >
+                    Enter token
+                  </button>
+                </p>
+                <p className="text-xs text-slate-500">
+                  Remember your password?{' '}
+                  <button
+                    type="button"
+                    onClick={() => switchMode('login')}
+                    className="text-blue-600 hover:underline font-semibold cursor-pointer"
+                  >
+                    Back to Log in
+                  </button>
+                </p>
+              </div>
+            )}
+
+            {mode === 'reset-confirm' && (
               <div className="pt-2 border-t border-slate-100 text-center">
                 <p className="text-xs text-slate-500">
                   Remember your password?{' '}

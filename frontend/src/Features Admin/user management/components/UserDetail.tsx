@@ -2,39 +2,49 @@ import React from 'react';
 import {
   ArrowLeft,
   Calendar,
-  BookOpen,
+  Mail,
+  Shield,
+  Hash,
   UserX,
   UserCheck,
+  Loader2,
 } from 'lucide-react';
 import { User } from '../types';
+import { StatusBadge } from './StatusBadge';
 import defaultAvatar from '../../../Shared/assets/avatar.png';
 
 interface UserDetailProps {
   user: User;
+  isLoading?: boolean;
   onBack: () => void;
   onToggleStatus: (user: User) => void;
 }
 
+function formatCreatedAt(dateStr?: string): string {
+  if (!dateStr) return '—';
+  const parsed = new Date(dateStr);
+  if (Number.isNaN(parsed.getTime())) return dateStr;
+  return parsed.toLocaleString('en-US', {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
 export const UserDetail: React.FC<UserDetailProps> = ({
   user,
+  isLoading = false,
   onBack,
   onToggleStatus,
 }) => {
-  const isSuspended = user.status === 'Suspended';
-
-  const personalInfo = user.personalInfo || {
-    dateOfBirth: '—',
-    phoneNumber: '—',
-    address: '—',
-  };
-
-  const recentLogins = user.recentLogins || [];
-  const enrolledCourses = user.enrolledCourses || [];
+  const isSuspended = user.status === 'SUSPENDED';
 
   return (
     <div className="space-y-6 animate-in fade-in duration-200">
       {/* Back to Users Button */}
-      <div>
+      <div className="flex items-center justify-between gap-3">
         <button
           type="button"
           onClick={onBack}
@@ -43,6 +53,13 @@ export const UserDetail: React.FC<UserDetailProps> = ({
           <ArrowLeft className="w-4 h-4 text-slate-600" />
           <span>Back to Users</span>
         </button>
+
+        {isLoading && (
+          <div className="inline-flex items-center gap-2 text-xs text-slate-500">
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" />
+            <span>Refreshing details...</span>
+          </div>
+        )}
       </div>
 
       {/* Profile Header */}
@@ -50,18 +67,19 @@ export const UserDetail: React.FC<UserDetailProps> = ({
         <div className="flex items-center gap-4">
           <img
             src={user.avatarUrl || defaultAvatar}
-            alt={user.name}
+            alt={user.fullName}
             className="w-20 h-20 rounded-full object-cover border-2 border-slate-200 shadow-2xs shrink-0"
           />
           <div>
             <h1 className="text-2xl font-bold text-slate-900 tracking-tight">
-              {user.name}
+              {user.fullName}
             </h1>
             <p className="text-sm text-slate-500 mt-0.5">{user.email}</p>
-            <div className="mt-2">
+            <div className="mt-2 flex items-center gap-2">
               <span className="inline-block px-3 py-0.5 bg-blue-50 text-blue-600 rounded-full text-xs font-medium">
                 {user.role}
               </span>
+              <StatusBadge status={user.status} />
             </div>
           </div>
         </div>
@@ -90,124 +108,50 @@ export const UserDetail: React.FC<UserDetailProps> = ({
         </button>
       </div>
 
-      {/* Two Column Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Personal Information Card */}
-        <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-2xs">
-          <h2 className="text-xl font-semibold text-slate-900 mb-6">
-            Personal Information
-          </h2>
+      {/* Account Information Card (API-49 fields) */}
+      <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-2xs">
+        <h2 className="text-lg font-semibold text-slate-900 mb-4">
+          Account Details
+        </h2>
 
-          <div className="space-y-4">
-            <div className="flex items-start gap-4 py-2">
-              <span className="w-36 text-sm text-slate-500 shrink-0">
-                Date of Birth
-              </span>
-              <span className="text-sm font-medium text-slate-900">
-                {personalInfo.dateOfBirth}
-              </span>
-            </div>
-
-            <div className="flex items-start gap-4 py-2">
-              <span className="w-36 text-sm text-slate-500 shrink-0">
-                Phone Number
-              </span>
-              <span className="text-sm font-medium text-slate-900">
-                {personalInfo.phoneNumber}
-              </span>
-            </div>
-
-            <div className="flex items-start gap-4 py-2">
-              <span className="w-36 text-sm text-slate-500 shrink-0">
-                Address
-              </span>
-              <span className="text-sm font-medium text-slate-900">
-                {personalInfo.address}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 divide-y md:divide-y-0">
+          <div className="flex items-start gap-3 py-2">
+            <Hash className="w-4 h-4 text-slate-400 mt-0.5 shrink-0" />
+            <div>
+              <span className="block text-xs text-slate-500">User ID</span>
+              <span className="text-sm font-mono text-slate-900 break-all">
+                {user.id}
               </span>
             </div>
           </div>
-        </div>
 
-        {/* Platform Activity Card */}
-        <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-2xs">
-          <h2 className="text-xl font-semibold text-slate-900 mb-6">
-            Platform Activity
-          </h2>
-
-          {/* Recent Logins */}
-          <div className="space-y-3 mb-6">
-            <h3 className="text-sm font-medium text-slate-700">Recent Logins</h3>
-            <div className="space-y-2.5">
-              {recentLogins.length > 0 ? (
-                recentLogins.map((login) => (
-                  <div
-                    key={login.id}
-                    className="flex items-center justify-between text-sm py-1"
-                  >
-                    <div className="flex items-center gap-2 text-slate-900">
-                      <Calendar className="w-4 h-4 text-slate-400" />
-                      <span>{login.timestamp}</span>
-                    </div>
-                    <span className="text-xs text-slate-500 font-medium">
-                      {login.device}
-                    </span>
-                  </div>
-                ))
-              ) : (
-                <p className="text-xs text-slate-400 py-1">No recent login data</p>
-              )}
+          <div className="flex items-start gap-3 py-2">
+            <Mail className="w-4 h-4 text-slate-400 mt-0.5 shrink-0" />
+            <div>
+              <span className="block text-xs text-slate-500">Email Address</span>
+              <span className="text-sm font-medium text-slate-900">
+                {user.email}
+              </span>
             </div>
           </div>
 
-          <div className="border-t border-slate-200 my-6" />
+          <div className="flex items-start gap-3 py-2">
+            <Shield className="w-4 h-4 text-slate-400 mt-0.5 shrink-0" />
+            <div>
+              <span className="block text-xs text-slate-500">Role</span>
+              <span className="text-sm font-medium text-slate-900">
+                {user.role}
+              </span>
+            </div>
+          </div>
 
-          {/* Enrolled Courses */}
-          <div className="space-y-3">
-            <h3 className="text-sm font-medium text-slate-700">Enrolled Courses</h3>
-            <div className="space-y-3">
-              {enrolledCourses.length > 0 ? (
-                enrolledCourses.map((course) => (
-                  <div
-                    key={course.id}
-                    className="p-3.5 bg-white border border-slate-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:border-slate-300 transition-colors"
-                  >
-                    {/* Left: Thumbnail & Course Info */}
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-12 h-12 rounded-lg bg-[#FEF3C7] text-slate-700 flex items-center justify-center shrink-0">
-                        <BookOpen className="w-5 h-5 text-slate-700" />
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-sm font-medium text-slate-900 truncate">
-                          {course.title}
-                        </p>
-                        <p className="text-xs text-slate-500 mt-0.5">
-                          {course.instructor}
-                        </p>
-                      </div>
-                    </div>
-
-                    {/* Right: Progress */}
-                    <div className="w-full sm:w-48 shrink-0">
-                      <div className="flex items-center justify-between text-xs mb-1.5">
-                        <span className="text-slate-500">
-                          Lesson {course.currentLesson}/{course.totalLessons}
-                        </span>
-                        <span className="font-semibold text-slate-900">
-                          {course.progressPercentage}%
-                        </span>
-                      </div>
-                      <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
-                        <div
-                          className="bg-slate-900 h-full rounded-full transition-all duration-300"
-                          style={{ width: `${course.progressPercentage}%` }}
-                        />
-                      </div>
-                    </div>
-                  </div>
-                ))
-              ) : (
-                <p className="text-xs text-slate-400 py-1">No enrolled courses</p>
-              )}
+          <div className="flex items-start gap-3 py-2">
+            <Calendar className="w-4 h-4 text-slate-400 mt-0.5 shrink-0" />
+            <div>
+              <span className="block text-xs text-slate-500">Created At</span>
+              <span className="text-sm font-medium text-slate-900">
+                {formatCreatedAt(user.createdAt)}
+              </span>
             </div>
           </div>
         </div>

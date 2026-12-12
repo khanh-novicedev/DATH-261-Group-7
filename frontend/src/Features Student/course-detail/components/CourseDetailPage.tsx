@@ -53,8 +53,20 @@ export function CourseDetailPage() {
               {c.category && <Badge>{c.category}</Badge>}
               <h1 className="text-2xl font-semibold text-slate-900">{c.title}</h1>
               <p className="text-sm text-slate-600">{c.description}</p>
+              {c.instructorName && (
+                <p className="text-sm text-slate-500">
+                  Instructor: <span className="font-medium text-slate-700">{c.instructorName}</span>
+                </p>
+              )}
             </div>
           </div>
+
+          {c.prerequisites && (
+            <Card className="space-y-1.5 p-4">
+              <CardTitle>Prerequisites</CardTitle>
+              <p className="text-sm text-slate-600">{c.prerequisites}</p>
+            </Card>
+          )}
 
           <Card className="overflow-hidden">
             <div className="flex items-center justify-between px-4 pb-1 pt-3">
@@ -93,6 +105,9 @@ export function CourseDetailPage() {
                 <Button fullWidth onClick={goToCourse}>
                   Go to course
                 </Button>
+                <Button fullWidth variant="ghost" onClick={d.askLeave}>
+                  Leave course
+                </Button>
               </>
             ) : (
               <Button fullWidth disabled={d.enrolling} onClick={d.enrol}>
@@ -114,6 +129,23 @@ export function CourseDetailPage() {
               Stay here
             </Button>
             <Button onClick={goToCourse}>Start learning</Button>
+          </>
+        }
+      />
+
+      <Dialog
+        open={d.confirmingLeave}
+        onClose={d.cancelLeave}
+        title="Leave this course?"
+        description="Your progress in this course will be deleted."
+        footer={
+          <>
+            <Button variant="outline" onClick={d.cancelLeave}>
+              Cancel
+            </Button>
+            <Button variant="destructive" disabled={d.leaving} onClick={d.leave}>
+              {d.leaving ? 'Leaving…' : 'Leave course'}
+            </Button>
           </>
         }
       />

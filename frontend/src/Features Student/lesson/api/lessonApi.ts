@@ -1,55 +1,70 @@
-import { mockResponse } from '@shared/utils'
-import type { LessonDetail, QnaPost, QnaThread } from '../types'
+import {
+  apiClient,
+  findCurrentLiveSession,
+  findMyCourseProgress,
+  getCourse,
+  getLessonAssignments,
+  unwrap,
+  type AssignmentDto,
+  type LessonDto,
+} from '@shared/api'
+import type { LessonAssignment, LessonDetail, LessonProgressUpdate } from '../types'
 
-const learner = (n: number) => ({ id: `u-${n}`, fullName: 'User name', role: 'STUDENT' as const })
-const instructor = { id: 'u-instructor-1', fullName: 'Instructor name', role: 'TEACHER' as const }
-const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString()
-
-const COURSE_LESSONS = 8
-const specialRoutes: Record<number, string> = {
-  3: '/student/quiz/a-3',
-  5: '/student/live/s-5',
-  6: '/student/assignments/a-6',
-  8: '/student/quiz/a-8',
+async function liveSessionRoute(courseId: string, lessonId: string, isEnrolled: boolean): Promise<string | null> {
+  if (!isEnrolled) return null
+  // Until the backend serves API-43 this call fails; treat that as no open session.
+  const session = await findCurrentLiveSession(lessonId).catch(() => undefined)
+  return session ? `/student/live/${session.id}?courseId=${courseId}` : null
 }
 
-export function getLesson(courseId: string, lessonId: string): Promise<LessonDetail> {
-  const seq = Number(lessonId.replace(/\D/g, '')) || 1
-  const next = seq + 1
-  return mockResponse({
-    id: lessonId,
-    courseId,
-    courseTitle: 'Course title',
-    sequenceNumber: seq,
-    title: 'Lesson title',
-    description: 'Lesson description',
-    type: 'VIDEO' as const,
-    contentUrl: null,
-    isCompleted: false,
-    previousLessonId: seq > 1 ? `l-${seq - 1}` : null,
-    nextRoute: next > COURSE_LESSONS ? null : (specialRoutes[next] ?? `/student/courses/${courseId}/lessons/l-${next}`),
-    courseLessonCount: COURSE_LESSONS,
-    completedCount: Math.min(seq - 1, COURSE_LESSONS - 1),
-  })
+async function lessonRoute(courseId: string, lesson: LessonDto, isEnrolled: boolean) {
+  const lessonPage = `/student/courses/${courseId}/lessons/${lesson.id}`
+  if (lesson.type !== 'LIVE_PRACTICE') return lessonPage
+  return (await liveSessionRoute(courseId, lesson.id, isEnrolled)) ?? lessonPage
 }
 
-export function getQna(lessonId: string): Promise<QnaThread[]> {
-  void lessonId
-  return mockResponse([
-    {
-      id: 'qna-1', author: learner(1), content: 'Question content', createdAt: ago(10), parentId: null,
-      replies: [{ id: 'qna-1-r', author: instructor, content: 'Answer content', createdAt: ago(5), parentId: 'qna-1' }],
-    },
-    { id: 'qna-2', author: learner(2), content: 'Question content', createdAt: ago(5), parentId: null, replies: [] },
+function toLessonAssignment(lessonId: string, assignment: AssignmentDto): LessonAssignment {
+  const page = assignment.type === 'QUIZ' ? 'quiz' : 'assignments'
+  return {
+    id: assignment.id,
+    title: assignment.title,
+    type: assignment.type,
+    submitted: assignment.submitted ?? false,
+    route: `/student/${page}/${assignment.id}?lessonId=${lessonId}`,
+  }
+}
+
+export async function getLesson(courseId: string, lessonId: string): Promise<LessonDetail> {
+  const [course, progress] = await Promise.all([getCourse(courseId), findMyCourseProgress(courseId)])
+  const lessons = (course.lessons ?? []).slice().sort((a, b) => a.sequenceNumber - b.sequenceNumber)
+  const index = lessons.findIndex((l) => l.id === lessonId)
+  if (index === -1) throw new Error('Lesson not found.')
+
+  const lesson = lessons[index]
+  const next = lessons[index + 1]
+  const isEnrolled = progress !== undefined
+  const [assignments, nextRoute, liveRoute] = await Promise.all([
+    isEnrolled ? getLessonAssignments(lesson.id) : [],
+    next ? lessonRoute(courseId, next, isEnrolled) : null,
+    lesson.type === 'LIVE_PRACTICE' ? liveSessionRoute(courseId, lesson.id, isEnrolled) : null,
   ])
+  return {
+    id: lesson.id,
+    courseId,
+    courseTitle: course.title,
+    sequenceNumber: lesson.sequenceNumber,
+    title: lesson.title,
+    type: lesson.type,
+    contentUrl: lesson.contentUrl ?? null,
+    isEnrolled,
+    isCompleted: progress?.lessons.some((p) => p.lessonId === lesson.id && p.isCompleted) ?? false,
+    previousLessonId: lessons[index - 1]?.id ?? null,
+    nextRoute,
+    liveRoute,
+    assignments: assignments.map((a) => toLessonAssignment(lesson.id, a)),
+  }
 }
 
-export function postQuestion(lessonId: string, author: QnaPost['author'], content: string): Promise<QnaThread> {
-  void lessonId
-  return mockResponse({ id: crypto.randomUUID(), author, content, createdAt: new Date().toISOString(), parentId: null, replies: [] })
-}
-
-export function markComplete(lessonId: string, completedCount: number, total: number): Promise<{ courseCompleted: boolean }> {
-  void lessonId
-  return mockResponse({ courseCompleted: completedCount + 1 >= total })
+export function saveLessonProgress(courseId: string, lessonId: string, isCompleted: boolean): Promise<LessonProgressUpdate> {
+  return unwrap(apiClient.put(`/courses/${courseId}/progress/lessons/${lessonId}`, { isCompleted }))
 }

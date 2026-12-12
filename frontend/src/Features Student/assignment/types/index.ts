@@ -3,12 +3,9 @@ import type { UUID } from '@shared/types'
 export interface FileAssignment {
   id: UUID
   title: string
-  instructions: string
-  gradingCriteria: string
-  deadline: string
-  courseId: UUID
-  courseTitle: string
-  lessonSequence: number
+  instructions: string | null
+  deadline: string | null
+  latestSubmission: Submission | null
 }
 
 export type SubmissionStatus = 'NOT_SUBMITTED' | 'SUBMITTED' | 'GRADED'

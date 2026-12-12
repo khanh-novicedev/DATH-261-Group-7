@@ -5,9 +5,12 @@ import java.util.List;
 import java.util.UUID;
 
 import com.class2life.entity.user.User;
+import com.class2life.entity.user.UserRole;
 import com.class2life.exception.ApiException;
 import com.class2life.exception.ErrorCode;
+import com.class2life.repository.enrolment.EnrolmentRepository;
 import com.class2life.repository.user.UserRepository;
+import com.class2life.service.audit.AdminAuditLogService;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.NonNull;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -36,6 +39,8 @@ public class CourseService {
     private final LessonRepository lessonRepository;
     private final CourseMapper courseMapper;
     private final UserRepository userRepository;
+    private final EnrolmentRepository enrolmentRepository;
+    private final AdminAuditLogService adminAuditLogService;
     // Tiêm các dependency thông qua Constructor
 
     @Transactional
@@ -207,10 +212,23 @@ public class CourseService {
     @Transactional
     public void deleteCourse(UUID courseId) {
         Course course = courseRepository.findById(courseId)
-                .orElseThrow(() -> new RuntimeException("Course not found"));
+                .orElseThrow(() -> new ApiException(ErrorCode.COURSE_NOT_FOUND, "Course not found"));
 
-        // Kiểm tra phân quyền Owner
-        // Gọi EnrolmentService.isEnrolled(courseId). Nếu ĐÃ CÓ học viên -> KHÔNG CHO XÓA (Ném lỗi 409 Conflict), chỉ cho phép ẩn (DRAFT/HIDDEN).
+        String email = SecurityContextHolder.getContext().getAuthentication().getName();
+        User currentUser = userRepository.findByEmail(email)
+                .orElseThrow(() -> new ApiException(ErrorCode.USER_NOT_FOUND, "User not found"));
+
+        boolean isAdmin = currentUser.getRole() == UserRole.ADMIN;
+        boolean isOwner = course.getInstructor() != null
+                && course.getInstructor().getId().equals(currentUser.getId());
+        if (!isAdmin && !isOwner) {
+            throw new ApiException(ErrorCode.FORBIDDEN, "You can only delete your own courses");
+        }
+
+        if (enrolmentRepository.countByCourseId(courseId) > 0) {
+            throw new ApiException(ErrorCode.COURSE_HAS_ENROLMENTS,
+                    "Course has enrolments and cannot be deleted; hide it instead");
+        }
 
         // Bắt buộc xóa hết bài học trước khi xóa khóa học (vì dính khóa ngoại)
         List<Lesson> lessons = lessonRepository.findByCourseIdOrderBySequenceNumberAsc(courseId);
@@ -218,6 +236,10 @@ public class CourseService {
             lessonRepository.deleteAll(lessons);
         }
         courseRepository.delete(course);
+
+        if (isAdmin) {
+            adminAuditLogService.writeAuditLog(currentUser, "DELETE_COURSE", "courses", courseId);
+        }
     }
 
     // Used by the assessment module (modules call each other's services, never repositories)

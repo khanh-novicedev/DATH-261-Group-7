@@ -1,4 +1,4 @@
-import type { LessonType, UserSummary, UUID } from '@shared/types'
+import type { AssignmentType, CompletionStatus, LessonType, UUID } from '@shared/types'
 
 export interface LessonDetail {
   id: UUID
@@ -6,24 +6,28 @@ export interface LessonDetail {
   courseTitle: string
   sequenceNumber: number
   title: string
-  description: string
   type: LessonType
   contentUrl: string | null
+  isEnrolled: boolean
   isCompleted: boolean
   previousLessonId: UUID | null
   nextRoute: string | null
-  courseLessonCount: number
-  completedCount: number
+  liveRoute: string | null
+  assignments: LessonAssignment[]
 }
 
-export interface QnaPost {
+export interface LessonAssignment {
   id: UUID
-  author: UserSummary
-  content: string
-  createdAt: string
-  parentId: UUID | null
+  title: string
+  type: AssignmentType
+  submitted: boolean
+  route: string
 }
 
-export interface QnaThread extends QnaPost {
-  replies: QnaPost[]
+export interface LessonProgressUpdate {
+  completionStatus: CompletionStatus
+  completedLessons: number
+  totalLessons: number
+  progressPercent: number
+  lastPositionLessonId: UUID | null
 }

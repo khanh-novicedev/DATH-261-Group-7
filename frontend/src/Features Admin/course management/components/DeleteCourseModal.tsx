@@ -40,7 +40,8 @@ export const DeleteCourseModal: React.FC<DeleteCourseModalProps> = ({
               <strong className="text-slate-900 font-semibold">
                 &ldquo;{course.title}&rdquo;
               </strong>
-              ? This action will remove all enrolled progress, syllabi, and materials permanently.
+              ? Courses with no enrolments will be deleted permanently; otherwise,
+              the course will be hidden.
             </p>
           </div>
         </div>
@@ -59,7 +60,7 @@ export const DeleteCourseModal: React.FC<DeleteCourseModalProps> = ({
               onConfirm();
               onClose();
             }}
-            className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white font-medium text-sm rounded-lg transition-colors cursor-pointer"
+            className="px-4 py-2 text-white font-medium text-sm rounded-lg transition-colors cursor-pointer bg-red-600 hover:bg-red-700"
           >
             Delete Course
           </button>

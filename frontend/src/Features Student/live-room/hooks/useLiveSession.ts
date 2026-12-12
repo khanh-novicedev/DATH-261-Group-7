@@ -1,21 +1,32 @@
 import { useEffect, useState } from 'react'
-import { getLiveSession, resetDemoTimeline } from '../api/liveSessionApi'
-import type { LiveSession } from '../types'
+import { errorMessage, getCourse, getLiveSessionDetail, type LiveSessionDetailDto } from '@shared/api'
+import { useAsync } from '@shared/hooks'
+import { toLiveSession } from '../api/liveSessionApi'
 
-export function useLiveSession(sessionId: string, skipToRoom: boolean) {
-  const [session, setSession] = useState<LiveSession | null>(null)
+const POLL_MS = 3000
+
+export function useLiveSession(sessionId: string, courseId: string | null) {
+  const course = useAsync(() => (courseId ? getCourse(courseId) : Promise.resolve(null)), [courseId])
+  const [detail, setDetail] = useState<LiveSessionDetailDto | null>(null)
+  const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    resetDemoTimeline(sessionId, skipToRoom)
     let active = true
-    const load = () => getLiveSession(sessionId).then((s) => active && setSession(s))
+    const load = () =>
+      getLiveSessionDetail(sessionId)
+        .then((d) => {
+          if (!active) return
+          setDetail(d)
+          setError(null)
+        })
+        .catch((e) => active && setError(errorMessage(e)))
     void load()
-    const t = setInterval(load, 2000)
+    const timer = setInterval(load, POLL_MS)
     return () => {
       active = false
-      clearInterval(t)
+      clearInterval(timer)
     }
-  }, [sessionId, skipToRoom])
+  }, [sessionId])
 
-  return session
+  return { session: detail ? toLiveSession(detail, course.data ?? null) : null, error }
 }
