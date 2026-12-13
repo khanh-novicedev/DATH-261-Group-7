@@ -1,4 +1,11 @@
-import { apiClient, unwrap, type LiveSessionSummaryDto } from "@shared/api";
+import {
+  apiClient,
+  saveSessionWhiteboards,
+  unwrap,
+  updateLiveSessionStatus,
+  type LiveSessionSummaryDto,
+  type SaveWhiteboardRoomResultDto,
+} from "@shared/api";
 import type { SessionStatus, UUID } from "@shared/types";
 
 export interface LiveBreakoutRoomInput {
@@ -8,29 +15,14 @@ export interface LiveBreakoutRoomInput {
 
 export interface CreateLiveSessionPayload {
   lessonId: string;
-  scheduledTime: string; // ISO-8601 format: YYYY-MM-DDTHH:mm:ss
-  rooms?: LiveBreakoutRoomInput[];
+  scheduledTime: string; // YYYY-MM-DDTHH:mm:ss
+  rooms: LiveBreakoutRoomInput[];
 }
 
 export type TeacherLiveSessionDto = LiveSessionSummaryDto;
 
 export interface UpdateLiveSessionStatusPayload {
   status: SessionStatus; // "ONGOING" | "COMPLETED"
-}
-
-export interface BroadcastLiveMessagePayload {
-  content: string;
-}
-
-export interface BroadcastLiveMessageResponse {
-  id?: UUID;
-  sessionId?: UUID;
-  roomId?: UUID;
-  senderId?: UUID;
-  senderName?: string;
-  content: string;
-  isBroadcast?: boolean;
-  sentAt?: string;
 }
 
 // API-42: POST /api/live
@@ -40,22 +32,18 @@ export function createLiveSessionApi(
   return unwrap(apiClient.post("/live", payload));
 }
 
-// API-45: PATCH /api/live/{sessionId}/status
+// API-45: PATCH /api/live-sessions/{sessionId}/status
+// Response chỉ trả về { id, status }; caller sẽ gọi lại API-44 để lấy dữ liệu phòng đầy đủ.
 export function updateLiveSessionStatusApi(
   sessionId: UUID,
   payload: UpdateLiveSessionStatusPayload,
-): Promise<TeacherLiveSessionDto> {
-  return unwrap(apiClient.patch(`/live/${sessionId}/status`, payload));
+): Promise<{ id: UUID; status: SessionStatus }> {
+  return updateLiveSessionStatus(sessionId, payload.status);
 }
 
-// API-46: POST /api/live/{sessionId}/broadcast
-export function broadcastLiveMessageApi(
+// API-46: POST /api/live-sessions/{sessionId}/whiteboard/save
+export function saveLiveSessionWhiteboardsApi(
   sessionId: UUID,
-  payload: BroadcastLiveMessagePayload,
-): Promise<BroadcastLiveMessageResponse> {
-  return unwrap(
-    apiClient.post(`/live/${sessionId}/broadcast`, {
-      content: payload.content.trim(),
-    }),
-  );
+): Promise<{ rooms: SaveWhiteboardRoomResultDto[] }> {
+  return saveSessionWhiteboards(sessionId);
 }

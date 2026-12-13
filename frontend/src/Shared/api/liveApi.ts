@@ -1,6 +1,5 @@
 import type { SessionStatus, UUID } from "@shared/types";
 import { apiClient, unwrap } from "./client";
-import type { PageResponse } from "./types";
 
 export type ParticipationLevel = "LOW" | "MEDIUM" | "HIGH";
 
@@ -21,19 +20,9 @@ export interface LiveSessionSummaryDto {
   lessonId: UUID;
   hostId: UUID;
   scheduledTime: string;
-  sessionStatus?: SessionStatus;
   status?: SessionStatus;
+  sessionStatus?: SessionStatus;
   createdAt?: string;
-}
-
-// API-48: GET /api/live/{sessionId}/feedback (Shared -> Instructor / Student)
-export async function getSessionFeedbacks(
-  sessionId: UUID,
-): Promise<SessionFeedbackDto[]> {
-  const data = await unwrap<
-    PageResponse<SessionFeedbackDto> | SessionFeedbackDto[]
-  >(apiClient.get(`/live/${sessionId}/feedback`));
-  return Array.isArray(data) ? data : (data?.items ?? []);
 }
 
 export interface LiveParticipantDto {
@@ -82,10 +71,18 @@ export interface LiveRoomHistoryDto {
 }
 
 export interface LiveSessionHistoryDto {
+  session?: LiveSessionSummaryDto;
   rooms: LiveRoomHistoryDto[];
   feedbacks: { learnerId: UUID; rating: number; comment: string | null }[];
 }
 
+export interface SaveWhiteboardRoomResultDto {
+  roomId: UUID;
+  finalWhiteboardUrl: string | null;
+  noteCount: number;
+}
+
+// API-43: GET /api/lessons/{lessonId}/live-sessions
 export function getLessonLiveSessions(
   lessonId: UUID,
 ): Promise<LiveSessionSummaryDto[]> {
@@ -109,14 +106,49 @@ export async function findCurrentLiveSession(
   );
 }
 
+// API-44: GET /api/live-sessions/{sessionId}
 export function getLiveSessionDetail(
   sessionId: UUID,
 ): Promise<LiveSessionDetailDto> {
   return unwrap(apiClient.get(`/live-sessions/${sessionId}`));
 }
 
+// API-45: PATCH /api/live-sessions/{sessionId}/status
+export function updateLiveSessionStatus(
+  sessionId: UUID,
+  status: SessionStatus,
+): Promise<{ id: UUID; status: SessionStatus }> {
+  return unwrap(
+    apiClient.patch(`/live-sessions/${sessionId}/status`, { status }),
+  );
+}
+
+// API-46: POST /api/live-sessions/{sessionId}/whiteboard/save
+export function saveSessionWhiteboards(
+  sessionId: UUID,
+): Promise<{ rooms: SaveWhiteboardRoomResultDto[] }> {
+  return unwrap(apiClient.post(`/live-sessions/${sessionId}/whiteboard/save`));
+}
+
+// API-48: GET /api/live-sessions/{sessionId}/history
 export function getLiveSessionHistory(
   sessionId: UUID,
 ): Promise<LiveSessionHistoryDto> {
   return unwrap(apiClient.get(`/live-sessions/${sessionId}/history`));
+}
+
+// Feedback lấy từ API-48 (/live-sessions/{sessionId}/history -> feedbacks)
+export async function getSessionFeedbacks(
+  sessionId: UUID,
+): Promise<SessionFeedbackDto[]> {
+  const history = await getLiveSessionHistory(sessionId);
+  return (history.feedbacks ?? []).map((f, idx) => ({
+    id: `${sessionId}-${f.learnerId}-${idx}`,
+    sessionId,
+    learnerId: f.learnerId,
+    instructorId: history.session?.hostId ?? "",
+    rating: f.rating,
+    comment: f.comment,
+    createdAt: history.session?.scheduledTime ?? new Date().toISOString(),
+  }));
 }

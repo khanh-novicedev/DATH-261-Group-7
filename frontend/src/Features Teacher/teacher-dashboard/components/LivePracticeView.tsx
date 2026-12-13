@@ -1,30 +1,50 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import {
+  createStompClient,
   errorMessage,
   getLessonLiveSessions,
   getLiveSessionDetail,
-  getSessionFeedbacks,
+  getLiveSessionHistory,
+  type LiveNoteDto,
   type LiveSessionDetailDto,
+  type LiveSessionHistoryDto,
   type LiveSessionSummaryDto,
-  type SessionFeedbackDto,
+  type StompClient,
 } from "@shared/api";
+import { useAuth } from "@shared/context";
 import type { SessionStatus } from "@shared/types";
 import { ChevronRightIcon } from "./Icons";
 import {
-  broadcastLiveMessageApi,
   createLiveSessionApi,
+  saveLiveSessionWhiteboardsApi,
   updateLiveSessionStatusApi,
   type TeacherLiveSessionDto,
 } from "../api/teacherLiveApi";
 import type { Course, Lesson } from "../types/course";
 
+interface StickyNoteItem {
+  id: string;
+  content: string;
+  posX: number;
+  posY: number;
+  color: string;
+  createdBy: string;
+}
+
 interface ChatMessage {
   id: string;
+  roomId: string;
   author: string;
   text: string;
   time: string;
   isBroadcast?: boolean;
+}
+
+interface DraftRoomInput {
+  id: string;
+  name: string;
+  learnerIdsText: string;
 }
 
 interface LivePracticeViewProps {
@@ -37,20 +57,25 @@ interface LivePracticeViewProps {
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-const initialMessages: ChatMessage[] = [
-  {
-    id: "chat-1",
-    author: "Alex Nguyen",
-    text: "Hello teacher!",
-    time: "10:02",
-  },
-  {
-    id: "chat-2",
-    author: "Minh Tran",
-    text: "Could you repeat the last example, please?",
-    time: "10:03",
-  },
+const NOTE_PALETTE: { hex: string; label: string }[] = [
+  { hex: "#FFE066", label: "Yellow" },
+  { hex: "#BAE6FD", label: "Blue" },
+  { hex: "#BBF7D0", label: "Green" },
+  { hex: "#FBCFE8", label: "Pink" },
 ];
+
+const LEGACY_COLOR_MAP: Record<string, string> = {
+  yellow: "#FFE066",
+  blue: "#BAE6FD",
+  green: "#BBF7D0",
+  pink: "#FBCFE8",
+};
+
+function resolveNoteColor(color?: string): string {
+  if (!color) return "#FFE066";
+  if (color.startsWith("#")) return color;
+  return LEGACY_COLOR_MAP[color.toLowerCase()] ?? "#FFE066";
+}
 
 function defaultScheduledLocal(): string {
   const nextHour = new Date(Date.now() + 3_600_000);
@@ -79,30 +104,64 @@ function pickCurrentSession(
   );
 }
 
+function parseLearnerUuids(raw: string): {
+  valid: string[];
+  invalid: string[];
+} {
+  const tokens = raw
+    .split(/[\s,;]+/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+  const valid: string[] = [];
+  const invalid: string[] = [];
+  for (const token of tokens) {
+    if (UUID_REGEX.test(token)) {
+      valid.push(token);
+    } else {
+      invalid.push(token);
+    }
+  }
+  return { valid, invalid };
+}
+
 export function LivePracticeView({
   course,
   lesson,
   onBack,
   onGoToCourses,
 }: LivePracticeViewProps) {
-  const [messages, setMessages] = useState(initialMessages);
-  const [draft, setDraft] = useState("");
-  const [micOn, setMicOn] = useState(true);
-  const [cameraOn, setCameraOn] = useState(false);
-  const [chatOpen, setChatOpen] = useState(true);
-  const [handRaised, setHandRaised] = useState(false);
+  const { user } = useAuth();
+  const teacherName = user?.fullName ?? "Instructor";
 
-  // API-42: POST /api/live
+  // Dữ liệu tách biệt hoàn toàn theo từng phòng (Room A ≠ Room B)
+  const [activeRoomId, setActiveRoomId] = useState<string>("");
+  const [roomChats, setRoomChats] = useState<Record<string, ChatMessage[]>>({});
+  const [roomNotes, setRoomNotes] = useState<Record<string, StickyNoteItem[]>>(
+    {},
+  );
+  const [unreadByRoom, setUnreadByRoom] = useState<Record<string, number>>({});
+  const [selectedNoteColor, setSelectedNoteColor] = useState<string>("#FFE066");
+  const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
+
+  const [draft, setDraft] = useState("");
+  const [chatOpen, setChatOpen] = useState(true);
+  const [wsConnected, setWsConnected] = useState(false);
+
+  // API-42: Form tạo buổi live + chia nhóm
   const [scheduledTime, setScheduledTime] = useState(
     lesson.openAt ? lesson.openAt.slice(0, 16) : defaultScheduledLocal(),
   );
-  const [roomName, setRoomName] = useState("Main Room");
+  const [bulkLearnerIdsText, setBulkLearnerIdsText] = useState("");
+  const [draftRooms, setDraftRooms] = useState<DraftRoomInput[]>([
+    { id: "draft-1", name: "Nhóm 1", learnerIdsText: "" },
+    { id: "draft-2", name: "Nhóm 2", learnerIdsText: "" },
+  ]);
   const [createdSession, setCreatedSession] =
     useState<TeacherLiveSessionDto | null>(null);
   const [isCreatingSession, setIsCreatingSession] = useState(false);
   const [sessionError, setSessionError] = useState("");
 
-  // API-43 & API-44: Fetch lesson live sessions & session detail/rooms from Shared API
+  // API-43 & API-44
   const [lessonSessions, setLessonSessions] = useState<LiveSessionSummaryDto[]>(
     [],
   );
@@ -110,48 +169,122 @@ export function LivePracticeView({
     useState<LiveSessionDetailDto | null>(null);
   const [isLoadingSessionData, setIsLoadingSessionData] = useState(false);
 
-  // API-45: PATCH /api/live/{sessionId}/status
+  // API-45 & API-46
   const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
+  const [isSavingWhiteboards, setIsSavingWhiteboards] = useState(false);
 
-  // API-46: POST /api/live/{sessionId}/broadcast
+  // Broadcast qua STOMP /app/session/{sessionId}/broadcast
   const [broadcastDraft, setBroadcastDraft] = useState("");
-  const [isBroadcasting, setIsBroadcasting] = useState(false);
+  const [latestBroadcast, setLatestBroadcast] = useState<{
+    sender: string;
+    content: string;
+    time: string;
+  } | null>(null);
   const [broadcastNotice, setBroadcastNotice] = useState("");
 
-  // API-48: GET /api/live/{sessionId}/feedback
-  const [feedbacks, setFeedbacks] = useState<SessionFeedbackDto[]>([]);
-  const [isLoadingFeedbacks, setIsLoadingFeedbacks] = useState(false);
-  const [feedbackLoaded, setFeedbackLoaded] = useState(false);
+  // API-48: Lịch sử buổi học & feedbacks
+  const [sessionHistory, setSessionHistory] =
+    useState<LiveSessionHistoryDto | null>(null);
+  const [isLoadingHistory, setIsLoadingHistory] = useState(false);
+
+  const stompRef = useRef<StompClient | null>(null);
+  const activeRoomIdRef = useRef<string>("");
+  const dragPreviewRef = useRef<{
+    noteId: string;
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+    currX: number;
+    currY: number;
+  } | null>(null);
+  const [, setDragTick] = useState(0);
 
   const activeSessionId = createdSession?.id ?? "";
   const sessionStatus: SessionStatus =
     sessionDetail?.status ??
-    createdSession?.sessionStatus ??
     createdSession?.status ??
+    createdSession?.sessionStatus ??
     "SCHEDULED";
 
-  // API-44: Load session detail & breakout rooms from Shared API
-  const loadSessionDetail = useCallback(async (sessionId: string) => {
-    if (!UUID_REGEX.test(sessionId)) return;
-    try {
-      const detail = await getLiveSessionDetail(sessionId);
-      setSessionDetail(detail);
-      setCreatedSession((prev) =>
-        prev && prev.id === detail.id
-          ? {
-              ...prev,
-              status: detail.status,
-              sessionStatus: detail.status,
-              scheduledTime: detail.scheduledTime,
-            }
-          : prev,
-      );
-    } catch (err: unknown) {
-      setSessionError(errorMessage(err));
-    }
-  }, []);
+  const isBoardInteractive = sessionStatus === "ONGOING" && wsConnected;
 
-  // API-43: Load existing live sessions for this lesson on mount / refresh
+  const rooms = useMemo(() => sessionDetail?.rooms ?? [], [sessionDetail]);
+  const currentRoom =
+    rooms.find((r) => r.id === activeRoomId) ?? rooms[0] ?? null;
+  const resolvedRoomId = currentRoom?.id ?? "";
+
+  useEffect(() => {
+    activeRoomIdRef.current = resolvedRoomId;
+    if (resolvedRoomId) {
+      setUnreadByRoom((prev) =>
+        prev[resolvedRoomId] ? { ...prev, [resolvedRoomId]: 0 } : prev,
+      );
+    }
+  }, [resolvedRoomId]);
+
+  const participantNameMap = useMemo(() => {
+    const map = new Map<string, string>();
+    if (user?.id) map.set(user.id, `${user.fullName} (Host)`);
+    for (const r of rooms) {
+      for (const p of r.participants) {
+        map.set(p.userId, p.fullName);
+      }
+    }
+    return map;
+  }, [rooms, user]);
+
+  useEffect(() => {
+    if (rooms.length > 0 && !rooms.some((r) => r.id === activeRoomId)) {
+      setActiveRoomId(rooms[0].id);
+    }
+  }, [rooms, activeRoomId]);
+
+  // API-48: Tải lịch sử buổi học (bảng từng phòng, MinIO JSON URL, chat log, feedbacks)
+  const handleLoadHistory = useCallback(
+    async (sessionId = activeSessionId) => {
+      if (!sessionId) return;
+      setIsLoadingHistory(true);
+      try {
+        const history = await getLiveSessionHistory(sessionId);
+        setSessionHistory(history);
+      } catch (err: unknown) {
+        setSessionError(errorMessage(err));
+      } finally {
+        setIsLoadingHistory(false);
+      }
+    },
+    [activeSessionId],
+  );
+
+  // API-44: Tải chi tiết session, danh sách phòng, myRoomId, websocket.endpoint
+  const loadSessionDetail = useCallback(
+    async (sessionId: string) => {
+      if (!UUID_REGEX.test(sessionId)) return;
+      try {
+        const detail = await getLiveSessionDetail(sessionId);
+        setSessionDetail(detail);
+        setCreatedSession((prev) =>
+          prev && prev.id === detail.id
+            ? {
+                ...prev,
+                status: detail.status,
+                sessionStatus: detail.status,
+                scheduledTime: detail.scheduledTime,
+              }
+            : prev,
+        );
+        if (detail.status === "COMPLETED") {
+          void handleLoadHistory(sessionId);
+        }
+      } catch (err: unknown) {
+        setSessionError(errorMessage(err));
+      }
+    },
+    [handleLoadHistory],
+  );
+
+  // API-43: Tải danh sách buổi live của bài học
   const loadLessonSessions = useCallback(
     async (preferredSessionId?: string) => {
       if (!UUID_REGEX.test(lesson.id)) return;
@@ -187,13 +320,208 @@ export function LivePracticeView({
     void loadLessonSessions();
   }, [loadLessonSessions]);
 
+  // Kết nối STOMP WebSocket theo đúng hợp đồng backend (Mục 4)
+  useEffect(() => {
+    const wsEndpoint = sessionDetail?.websocket?.endpoint;
+    if (
+      !activeSessionId ||
+      !wsEndpoint ||
+      (sessionStatus !== "SCHEDULED" && sessionStatus !== "ONGOING")
+    ) {
+      stompRef.current?.disconnect();
+      stompRef.current = null;
+      setWsConnected(false);
+      return;
+    }
+
+    const client = createStompClient(wsEndpoint, {
+      onConnect: () => {
+        setWsConnected(true);
+      },
+      onDisconnect: () => {
+        setWsConnected(false);
+      },
+      onError: (msg) => {
+        setSessionError(`WebSocket error: ${msg}`);
+      },
+    });
+    stompRef.current = client;
+
+    // 1. Bắt buộc subscribe /user/queue/errors ngay khi kết nối
+    const errorSub = client.subscribe("/user/queue/errors", (body) => {
+      try {
+        const errPayload = JSON.parse(body) as {
+          message?: string;
+          errorCode?: string;
+        };
+        const code = errPayload.errorCode ? `[${errPayload.errorCode}] ` : "";
+        setSessionError(
+          `${code}${errPayload.message ?? "Thao tác WebSocket thất bại."}`,
+        );
+      } catch {
+        setSessionError(body || "Lỗi WebSocket từ máy chủ.");
+      }
+    });
+
+    // 2. Subscribe trạng thái buổi học: /topic/session/{sessionId}/status
+    const statusSub = client.subscribe(
+      `/topic/session/${activeSessionId}/status`,
+      (body) => {
+        try {
+          const parsed = JSON.parse(body) as {
+            sessionId?: string;
+            status?: SessionStatus;
+          };
+          if (parsed.status) {
+            void loadSessionDetail(activeSessionId);
+          }
+        } catch {
+          // ignore malformed frame
+        }
+      },
+    );
+
+    // 3. Subscribe tách biệt cho TỪNG breakout room (/topic/room/{roomId}/chat & /notes)
+    const roomSubs = rooms.flatMap((room) => [
+      client.subscribe(`/topic/room/${room.id}/chat`, (body) => {
+        try {
+          const msg = JSON.parse(body) as {
+            id?: string;
+            roomId?: string;
+            senderId?: string;
+            senderName?: string;
+            content?: string;
+            isBroadcast?: boolean;
+            sentAt?: string;
+          };
+          const msgId =
+            msg.id ?? `${room.id}-${msg.sentAt ?? Date.now()}-${msg.content}`;
+          const timeLabel = new Date(
+            msg.sentAt ?? Date.now(),
+          ).toLocaleTimeString([], {
+            hour: "2-digit",
+            minute: "2-digit",
+          });
+          const isBroadcast = Boolean(msg.isBroadcast);
+
+          if (isBroadcast) {
+            setLatestBroadcast({
+              sender: msg.senderName ?? teacherName,
+              content: msg.content ?? "",
+              time: timeLabel,
+            });
+          }
+
+          const formatted: ChatMessage = {
+            id: msgId,
+            roomId: room.id,
+            author: isBroadcast
+              ? `${msg.senderName ?? teacherName} (Broadcast)`
+              : (msg.senderName ??
+                participantNameMap.get(msg.senderId ?? "") ??
+                "Participant"),
+            text: msg.content ?? "",
+            time: timeLabel,
+            isBroadcast,
+          };
+
+          setRoomChats((prev) => {
+            const list = prev[room.id] ?? [];
+            if (list.some((m) => m.id === formatted.id)) return prev;
+            return { ...prev, [room.id]: [...list, formatted] };
+          });
+
+          if (!isBroadcast && activeRoomIdRef.current !== room.id) {
+            setUnreadByRoom((prev) => ({
+              ...prev,
+              [room.id]: (prev[room.id] ?? 0) + 1,
+            }));
+          }
+        } catch {
+          // ignore malformed frame
+        }
+      }),
+
+      client.subscribe(`/topic/room/${room.id}/notes`, (body) => {
+        try {
+          // Cập nhật bảng theo event nhận về từ server để mọi máy luôn đồng nhất
+          const evt = JSON.parse(body) as {
+            action?: "CREATE" | "UPDATE" | "DELETE";
+            note?: Partial<LiveNoteDto> & { id?: string };
+            by?: string;
+          };
+          const notePayload = evt.note;
+          const noteId = notePayload?.id;
+          if (!noteId) return;
+
+          setRoomNotes((prev) => {
+            const existing = prev[room.id] ?? [];
+            if (evt.action === "DELETE") {
+              return {
+                ...prev,
+                [room.id]: existing.filter((n) => n.id !== noteId),
+              };
+            }
+
+            const idx = existing.findIndex((n) => n.id === noteId);
+            const authorId = notePayload.createdBy ?? evt.by ?? "";
+            const nextNote: StickyNoteItem = {
+              id: noteId,
+              content: notePayload.content ?? existing[idx]?.content ?? "",
+              posX: notePayload.posX ?? existing[idx]?.posX ?? 24,
+              posY: notePayload.posY ?? existing[idx]?.posY ?? 24,
+              color: resolveNoteColor(
+                notePayload.color ?? existing[idx]?.color,
+              ),
+              createdBy:
+                participantNameMap.get(authorId) ??
+                existing[idx]?.createdBy ??
+                "Participant",
+            };
+
+            if (idx >= 0) {
+              const updated = [...existing];
+              updated[idx] = nextNote;
+              return { ...prev, [room.id]: updated };
+            }
+            return { ...prev, [room.id]: [...existing, nextNote] };
+          });
+        } catch {
+          // ignore malformed frame
+        }
+      }),
+    ]);
+
+    client.connect();
+
+    return () => {
+      errorSub.unsubscribe();
+      statusSub.unsubscribe();
+      roomSubs.forEach((s) => s.unsubscribe());
+      client.disconnect();
+      stompRef.current = null;
+      setWsConnected(false);
+    };
+  }, [
+    activeSessionId,
+    sessionStatus,
+    sessionDetail?.websocket?.endpoint,
+    rooms,
+    loadSessionDetail,
+    participantNameMap,
+    teacherName,
+  ]);
+
   const handleSelectExistingSession = async (sessionId: string) => {
     const selected = lessonSessions.find((s) => s.id === sessionId) ?? null;
     setCreatedSession(selected);
     setSessionDetail(null);
-    setFeedbacks([]);
-    setFeedbackLoaded(false);
+    setSessionHistory(null);
+    setRoomChats({});
+    setRoomNotes({});
+    setUnreadByRoom({});
     setBroadcastNotice("");
+    setLatestBroadcast(null);
 
     if (selected) {
       setIsLoadingSessionData(true);
@@ -202,19 +530,102 @@ export function LivePracticeView({
     }
   };
 
+  const handleAddDraftRoom = () => {
+    setDraftRooms((prev) => [
+      ...prev,
+      {
+        id: `draft-${Date.now()}-${prev.length}`,
+        name: `Nhóm ${prev.length + 1}`,
+        learnerIdsText: "",
+      },
+    ]);
+  };
+
+  const handleRemoveDraftRoom = (id: string) => {
+    setDraftRooms((prev) =>
+      prev.length > 1 ? prev.filter((r) => r.id !== id) : prev,
+    );
+  };
+
+  const handleAutoDistributeLearners = () => {
+    const { valid, invalid } = parseLearnerUuids(bulkLearnerIdsText);
+    if (invalid.length > 0) {
+      setSessionError(`UUID không hợp lệ: ${invalid.join(", ")}`);
+      return;
+    }
+    const uniqueIds = Array.from(new Set(valid));
+    if (uniqueIds.length === 0) {
+      setSessionError(
+        "Vui lòng nhập ít nhất 1 Learner UUID hợp lệ để chia đều vào các nhóm.",
+      );
+      return;
+    }
+    setSessionError("");
+    setDraftRooms((prev) =>
+      prev.map((room, roomIdx) => {
+        const assigned = uniqueIds.filter(
+          (_, idx) => idx % prev.length === roomIdx,
+        );
+        return { ...room, learnerIdsText: assigned.join(", ") };
+      }),
+    );
+  };
+
+  // API-42: POST /api/live (Bắt buộc chia nhóm & kiểm tra không trùng học viên)
   const handleCreateLiveSession = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setSessionError("");
 
     if (!UUID_REGEX.test(lesson.id)) {
       setSessionError(
-        "Lesson does not have a valid server UUID yet. Please refresh the course first.",
+        "Bài học chưa có UUID hợp lệ trên server. Vui lòng tải lại khoá học.",
       );
       return;
     }
 
     if (!scheduledTime) {
-      setSessionError("Please choose a scheduled date and time.");
+      setSessionError("Vui lòng chọn thời gian tổ chức buổi live.");
+      return;
+    }
+
+    const seenLearners = new Set<string>();
+    const roomsPayload: { name: string; learnerIds: string[] }[] = [];
+
+    for (const r of draftRooms) {
+      const roomName = r.name.trim();
+      if (!roomName) {
+        setSessionError("Tên nhóm không được để trống.");
+        return;
+      }
+
+      const { valid, invalid } = parseLearnerUuids(r.learnerIdsText);
+      if (invalid.length > 0) {
+        setSessionError(
+          `Nhóm "${roomName}" có UUID không hợp lệ: ${invalid.join(", ")}`,
+        );
+        return;
+      }
+
+      for (const learnerId of valid) {
+        if (seenLearners.has(learnerId)) {
+          setSessionError(
+            `Học viên ${learnerId} bị xếp trùng ở nhiều nhóm. Mỗi học viên chỉ được ở 1 phòng.`,
+          );
+          return;
+        }
+        seenLearners.add(learnerId);
+      }
+
+      roomsPayload.push({
+        name: roomName,
+        learnerIds: valid,
+      });
+    }
+
+    if (roomsPayload.length === 0 || seenLearners.size === 0) {
+      setSessionError(
+        "Vui lòng xếp ít nhất 1 học viên đã ghi danh vào nhóm (nếu để trống, học viên sẽ bị lỗi 403 NOT_IN_SESSION).",
+      );
       return;
     }
 
@@ -226,13 +637,13 @@ export function LivePracticeView({
       const session = await createLiveSessionApi({
         lessonId: lesson.id,
         scheduledTime: isoDateTime,
-        rooms: roomName.trim()
-          ? [{ name: roomName.trim(), learnerIds: [] }]
-          : undefined,
+        rooms: roomsPayload,
       });
       setCreatedSession(session);
-      setFeedbacks([]);
-      setFeedbackLoaded(false);
+      setSessionHistory(null);
+      setRoomChats({});
+      setRoomNotes({});
+      setUnreadByRoom({});
       await loadLessonSessions(session.id);
     } catch (err: unknown) {
       setSessionError(errorMessage(err));
@@ -241,7 +652,7 @@ export function LivePracticeView({
     }
   };
 
-  // API-45: Start (ONGOING) / End (COMPLETED) session
+  // API-45: PATCH /api/live-sessions/{sessionId}/status (SCHEDULED -> ONGOING -> COMPLETED)
   const handleChangeSessionStatus = async (nextStatus: SessionStatus) => {
     if (!activeSessionId) return;
     setSessionError("");
@@ -251,16 +662,20 @@ export function LivePracticeView({
       const updated = await updateLiveSessionStatusApi(activeSessionId, {
         status: nextStatus,
       });
-      setCreatedSession((prev) => ({
-        ...(prev ?? updated),
-        ...updated,
-        sessionStatus: updated.sessionStatus ?? updated.status ?? nextStatus,
-        status: updated.status ?? updated.sessionStatus ?? nextStatus,
-      }));
+      setCreatedSession((prev) =>
+        prev
+          ? {
+              ...prev,
+              status: updated.status,
+              sessionStatus: updated.status,
+            }
+          : null,
+      );
+      // Gọi lại API-44 để cập nhật dữ liệu đầy đủ
       await loadSessionDetail(activeSessionId);
 
       if (nextStatus === "COMPLETED") {
-        await handleLoadFeedbacks(activeSessionId);
+        await handleLoadHistory(activeSessionId);
       }
     } catch (err: unknown) {
       setSessionError(errorMessage(err));
@@ -269,83 +684,105 @@ export function LivePracticeView({
     }
   };
 
-  // API-46: Broadcast message to all breakout rooms
-  const handleBroadcastMessage = async (event: FormEvent<HTMLFormElement>) => {
+  // API-46: POST /api/live-sessions/{sessionId}/whiteboard/save
+  const handleManualSaveWhiteboards = async () => {
+    if (!activeSessionId) return;
+    setSessionError("");
+    try {
+      setIsSavingWhiteboards(true);
+      await saveLiveSessionWhiteboardsApi(activeSessionId);
+      await handleLoadHistory(activeSessionId);
+    } catch (err: unknown) {
+      setSessionError(errorMessage(err));
+    } finally {
+      setIsSavingWhiteboards(false);
+    }
+  };
+
+  // Broadcast qua WebSocket: /app/session/{sessionId}/broadcast với {"content": "..."}
+  const handleBroadcastMessage = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const content = broadcastDraft.trim();
     if (!activeSessionId || !content) return;
 
-    setSessionError("");
-    setBroadcastNotice("");
-
-    try {
-      setIsBroadcasting(true);
-      const res = await broadcastLiveMessageApi(activeSessionId, { content });
-      const now = new Date();
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: res.id ?? `${Date.now()}-${Math.random()}`,
-          author: `${res.senderName ?? "You"} (Broadcast)`,
-          text: res.content ?? content,
-          time: now.toLocaleTimeString([], {
-            hour: "2-digit",
-            minute: "2-digit",
-          }),
-          isBroadcast: true,
-        },
-      ]);
-      setBroadcastDraft("");
-      setBroadcastNotice("Broadcast sent to all breakout rooms.");
-    } catch (err: unknown) {
-      setSessionError(errorMessage(err));
-    } finally {
-      setIsBroadcasting(false);
+    if (!stompRef.current?.isConnected()) {
+      setSessionError(
+        "WebSocket chưa kết nối. Vui lòng đợi kết nối sẵn sàng trước khi broadcast.",
+      );
+      return;
     }
+
+    setSessionError("");
+    stompRef.current.publish(`/app/session/${activeSessionId}/broadcast`, {
+      content,
+    });
+    setBroadcastDraft("");
+    setBroadcastNotice("Đã gửi thông báo broadcast tới tất cả các phòng.");
   };
 
-  // API-48: Fetch session feedbacks from Shared API
-  const handleLoadFeedbacks = async (sessionId = activeSessionId) => {
-    if (!sessionId) return;
-    setSessionError("");
-
-    try {
-      setIsLoadingFeedbacks(true);
-      const list = await getSessionFeedbacks(sessionId);
-      setFeedbacks(list);
-      setFeedbackLoaded(true);
-    } catch (err: unknown) {
-      setSessionError(errorMessage(err));
-    } finally {
-      setIsLoadingFeedbacks(false);
-    }
+  // Sticky Note STOMP actions (Mục 4)
+  const handleAddNote = () => {
+    if (!isBoardInteractive || !currentRoom?.id) return;
+    const existing = roomNotes[currentRoom.id] ?? [];
+    const newNote = {
+      id: crypto.randomUUID(),
+      content: "Ý tưởng mới...",
+      posX: 24 + (existing.length % 3) * 190,
+      posY: 24 + Math.floor(existing.length / 3) * 140,
+      color: selectedNoteColor,
+    };
+    stompRef.current?.publish(`/app/room/${currentRoom.id}/notes`, {
+      action: "CREATE",
+      note: newNote,
+    });
   };
 
+  // UPDATE phải gửi lại ĐỦ toàn bộ note (id, content, posX, posY, color)
+  const handleSendNoteUpdate = (
+    note: StickyNoteItem,
+    patch: Partial<Pick<StickyNoteItem, "content" | "posX" | "posY" | "color">>,
+  ) => {
+    if (!isBoardInteractive || !currentRoom?.id) return;
+    const content = (patch.content ?? note.content).slice(0, 500);
+    stompRef.current?.publish(`/app/room/${currentRoom.id}/notes`, {
+      action: "UPDATE",
+      note: {
+        id: note.id,
+        content,
+        posX: Math.round(patch.posX ?? note.posX),
+        posY: Math.round(patch.posY ?? note.posY),
+        color: patch.color ?? note.color,
+      },
+    });
+  };
+
+  const handleDeleteNote = (noteId: string) => {
+    if (!isBoardInteractive || !currentRoom?.id) return;
+    stompRef.current?.publish(`/app/room/${currentRoom.id}/notes`, {
+      action: "DELETE",
+      note: { id: noteId },
+    });
+  };
+
+  // Chat phòng qua WebSocket: /app/room/{roomId}/chat với {"content": "..."}
   const sendMessage = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    const content = draft.trim();
+    if (!content || !currentRoom?.id) return;
 
-    const text = draft.trim();
-    if (!text) return;
+    if (!stompRef.current?.isConnected()) {
+      setSessionError("WebSocket chưa kết nối. Không thể gửi tin nhắn.");
+      return;
+    }
 
-    const now = new Date();
-
-    setMessages((previous) => [
-      ...previous,
-      {
-        id: `${Date.now()}-${Math.random()}`,
-        author: "You",
-        text,
-        time: now.toLocaleTimeString([], {
-          hour: "2-digit",
-          minute: "2-digit",
-        }),
-      },
-    ]);
-
+    stompRef.current.publish(`/app/room/${currentRoom.id}/chat`, { content });
     setDraft("");
   };
 
-  const rooms = sessionDetail?.rooms ?? [];
+  const activeMessages = resolvedRoomId
+    ? (roomChats[resolvedRoomId] ?? [])
+    : [];
+  const activeNotes = resolvedRoomId ? (roomNotes[resolvedRoomId] ?? []) : [];
   const allParticipants = rooms.flatMap((room) =>
     room.participants.map((participant) => ({
       ...participant,
@@ -377,9 +814,17 @@ export function LivePracticeView({
           <div className="td-live-status">
             <span className="td-live-status__dot" />
             LIVE PRACTICE · {sessionStatus}
+            {(sessionStatus === "SCHEDULED" || sessionStatus === "ONGOING") &&
+              activeSessionId && (
+                <span style={{ marginLeft: 8, fontSize: 12 }}>
+                  ({wsConnected ? "STOMP Connected" : "Connecting WS..."})
+                </span>
+              )}
           </div>
           <h1 className="td-h1">{lesson.title}</h1>
-          <p className="td-subtitle">{course.title} · Meeting room</p>
+          <p className="td-subtitle">
+            {course.title} · Điều phối Breakout Rooms & Whiteboard
+          </p>
         </div>
 
         <button
@@ -387,11 +832,11 @@ export function LivePracticeView({
           className="td-btn td-btn--outline"
           onClick={onBack}
         >
-          Leave meeting
+          Thoát phòng
         </button>
       </header>
 
-      {/* Live Session Controls: API-42 (Create), API-43/44 (Load & Rooms), API-45 (Status), API-46 (Broadcast), API-48 (Feedbacks) */}
+      {/* Quản lý Live Session: API-42 (Tạo & chia nhóm), API-43/44, API-45 (Bắt đầu/Kết thúc), Broadcast, API-46/48 */}
       <section
         className="td-card td-card--padded"
         style={{ marginBottom: 16 }}
@@ -399,62 +844,161 @@ export function LivePracticeView({
       >
         <form
           onSubmit={handleCreateLiveSession}
-          style={{
-            display: "flex",
-            flexWrap: "wrap",
-            alignItems: "flex-end",
-            gap: 12,
-          }}
+          style={{ display: "grid", gap: 12 }}
         >
-          <label style={{ display: "grid", gap: 4 }}>
-            <span>Scheduled time *</span>
-            <input
-              type="datetime-local"
-              className="td-lesson-form__input"
-              value={scheduledTime}
-              onChange={(e) => setScheduledTime(e.target.value)}
-              required
-            />
-          </label>
+          <div
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "flex-end",
+              gap: 12,
+            }}
+          >
+            <label style={{ display: "grid", gap: 4 }}>
+              <span>Thời gian tổ chức (Scheduled time) *</span>
+              <input
+                type="datetime-local"
+                className="td-lesson-form__input"
+                value={scheduledTime}
+                onChange={(e) => setScheduledTime(e.target.value)}
+                required
+              />
+            </label>
 
-          <label style={{ display: "grid", gap: 4 }}>
-            <span>Breakout room name</span>
+            <button
+              type="button"
+              className="td-btn td-btn--outline"
+              onClick={handleAddDraftRoom}
+            >
+              + Thêm nhóm
+            </button>
+
+            <button
+              type="submit"
+              className="td-btn td-btn--primary"
+              disabled={isCreatingSession}
+            >
+              {isCreatingSession ? "Đang tạo..." : "Tạo buổi live & chia nhóm"}
+            </button>
+
+            <button
+              type="button"
+              className="td-btn td-btn--outline"
+              disabled={isLoadingSessionData}
+              onClick={() =>
+                void loadLessonSessions(activeSessionId || undefined)
+              }
+            >
+              {isLoadingSessionData ? "Đang đồng bộ..." : "Làm mới"}
+            </button>
+          </div>
+
+          {/* Công cụ chia nhanh học viên vào các nhóm */}
+          <div
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              gap: 8,
+              alignItems: "center",
+            }}
+          >
             <input
               type="text"
               className="td-lesson-form__input"
-              value={roomName}
-              onChange={(e) => setRoomName(e.target.value)}
-              placeholder="e.g. Room A"
+              style={{ flex: 1, minWidth: 260 }}
+              value={bulkLearnerIdsText}
+              onChange={(e) => setBulkLearnerIdsText(e.target.value)}
+              placeholder="Dán danh sách UUID học viên đã ghi danh (cách nhau bởi dấu phẩy / xuống dòng) để chia đều..."
             />
-          </label>
+            <button
+              type="button"
+              className="td-btn td-btn--outline"
+              onClick={handleAutoDistributeLearners}
+            >
+              Chia đều vào {draftRooms.length} nhóm
+            </button>
+          </div>
 
-          <button
-            type="submit"
-            className="td-btn td-btn--primary"
-            disabled={isCreatingSession}
+          {/* Cấu hình từng nhóm (Mục 2: Bắt buộc xếp học viên vào phòng khi tạo buổi) */}
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
+              gap: 10,
+            }}
           >
-            {isCreatingSession ? "Creating..." : "Create live session"}
-          </button>
-
-          <button
-            type="button"
-            className="td-btn td-btn--outline"
-            disabled={isLoadingSessionData}
-            onClick={() =>
-              void loadLessonSessions(activeSessionId || undefined)
-            }
-          >
-            {isLoadingSessionData ? "Syncing..." : "Refresh sessions"}
-          </button>
+            {draftRooms.map((r, index) => (
+              <div
+                key={r.id}
+                style={{
+                  padding: 10,
+                  borderRadius: 8,
+                  border: "1px solid #e2e8f0",
+                  background: "#f8fafc",
+                  display: "grid",
+                  gap: 6,
+                }}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 8,
+                  }}
+                >
+                  <strong style={{ fontSize: 13 }}>Nhóm #{index + 1}</strong>
+                  {draftRooms.length > 1 && (
+                    <button
+                      type="button"
+                      className="td-btn td-btn--outline"
+                      style={{ padding: "2px 8px", fontSize: 12 }}
+                      onClick={() => handleRemoveDraftRoom(r.id)}
+                    >
+                      Xoá
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="text"
+                  className="td-lesson-form__input"
+                  value={r.name}
+                  placeholder="Tên nhóm (VD: Nhóm 1)"
+                  onChange={(e) =>
+                    setDraftRooms((prev) =>
+                      prev.map((item) =>
+                        item.id === r.id
+                          ? { ...item, name: e.target.value }
+                          : item,
+                      ),
+                    )
+                  }
+                />
+                <input
+                  type="text"
+                  className="td-lesson-form__input"
+                  value={r.learnerIdsText}
+                  placeholder="Danh sách Learner UUID (cách nhau bởi dấu phẩy) *"
+                  onChange={(e) =>
+                    setDraftRooms((prev) =>
+                      prev.map((item) =>
+                        item.id === r.id
+                          ? { ...item, learnerIdsText: e.target.value }
+                          : item,
+                      ),
+                    )
+                  }
+                />
+              </div>
+            ))}
+          </div>
         </form>
 
-        {/* API-43: Selector if the lesson has multiple sessions */}
+        {/* API-43: Chọn buổi live nếu bài học có nhiều session */}
         {lessonSessions.length > 1 && (
           <div style={{ marginTop: 12 }}>
             <label style={{ display: "inline-grid", gap: 4 }}>
-              <span>
-                Existing sessions for this lesson ({lessonSessions.length})
-              </span>
+              <span>Các buổi live của bài học ({lessonSessions.length})</span>
               <select
                 className="td-lesson-form__input"
                 value={activeSessionId}
@@ -496,8 +1040,8 @@ export function LivePracticeView({
                 className="td-subtitle"
                 style={{ margin: 0, color: "#15803d" }}
               >
-                Session ID: <strong>{createdSession.id}</strong> · Status:{" "}
-                <strong>{sessionStatus}</strong> · Time:{" "}
+                Session ID: <strong>{createdSession.id}</strong> · Trạng thái:{" "}
+                <strong>{sessionStatus}</strong> · Thời gian:{" "}
                 <strong>
                   {new Date(
                     sessionDetail?.scheduledTime ??
@@ -506,8 +1050,8 @@ export function LivePracticeView({
                 </strong>
               </p>
 
-              {/* API-45: Start / End session */}
-              <div style={{ display: "flex", gap: 8 }}>
+              {/* API-45: Bắt đầu (ONGOING) / Kết thúc (COMPLETED) & API-46 / API-48 */}
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
                 {sessionStatus === "SCHEDULED" && (
                   <button
                     type="button"
@@ -515,7 +1059,7 @@ export function LivePracticeView({
                     disabled={isUpdatingStatus}
                     onClick={() => void handleChangeSessionStatus("ONGOING")}
                   >
-                    {isUpdatingStatus ? "Starting..." : "Start session"}
+                    {isUpdatingStatus ? "Đang bắt đầu..." : "Bắt đầu"}
                   </button>
                 )}
                 {sessionStatus === "ONGOING" && (
@@ -525,27 +1069,43 @@ export function LivePracticeView({
                     disabled={isUpdatingStatus}
                     onClick={() => void handleChangeSessionStatus("COMPLETED")}
                   >
-                    {isUpdatingStatus ? "Ending..." : "End session"}
+                    {isUpdatingStatus ? "Đang kết thúc..." : "Kết thúc"}
                   </button>
                 )}
-                <button
-                  type="button"
-                  className="td-btn td-btn--outline"
-                  disabled={isLoadingFeedbacks}
-                  onClick={() => void handleLoadFeedbacks()}
-                >
-                  {isLoadingFeedbacks ? "Loading feedback..." : "View feedback"}
-                </button>
+                {sessionStatus === "COMPLETED" && (
+                  <>
+                    <button
+                      type="button"
+                      className="td-btn td-btn--outline"
+                      disabled={isSavingWhiteboards}
+                      onClick={() => void handleManualSaveWhiteboards()}
+                    >
+                      {isSavingWhiteboards
+                        ? "Đang lưu JSON..."
+                        : "Lưu lại bảng (API-46)"}
+                    </button>
+                    <button
+                      type="button"
+                      className="td-btn td-btn--primary"
+                      disabled={isLoadingHistory}
+                      onClick={() => void handleLoadHistory()}
+                    >
+                      {isLoadingHistory
+                        ? "Đang tải lịch sử..."
+                        : "Xem lịch sử & Đánh giá"}
+                    </button>
+                  </>
+                )}
               </div>
             </div>
 
-            {/* API-44: Breakout rooms & participants from getLiveSessionDetail */}
+            {/* Giảng viên nhìn thấy TẤT CẢ các phòng & chọn phòng để giám sát */}
             {rooms.length > 0 && (
               <div style={{ display: "grid", gap: 8 }}>
                 <strong>
-                  Breakout Rooms ({rooms.length}) · {allParticipants.length}{" "}
-                  participant
-                  {allParticipants.length === 1 ? "" : "s"}
+                  Tất cả Breakout Rooms ({rooms.length}) ·{" "}
+                  {allParticipants.length} học viên — Chọn phòng để xem bảng &
+                  chat riêng:
                 </strong>
                 <div
                   style={{
@@ -554,53 +1114,82 @@ export function LivePracticeView({
                     gap: 8,
                   }}
                 >
-                  {rooms.map((room) => (
-                    <div
-                      key={room.id}
-                      style={{
-                        padding: "8px 12px",
-                        borderRadius: 8,
-                        background: "#f8fafc",
-                        border: "1px solid #e2e8f0",
-                      }}
-                    >
-                      <div
+                  {rooms.map((room) => {
+                    const isSelected = room.id === resolvedRoomId;
+                    const noteCount = (roomNotes[room.id] ?? []).length;
+                    const unread = unreadByRoom[room.id] ?? 0;
+
+                    return (
+                      <button
+                        type="button"
+                        key={room.id}
+                        onClick={() => setActiveRoomId(room.id)}
                         style={{
-                          display: "flex",
-                          justifyContent: "space-between",
-                          fontSize: 13,
+                          textAlign: "left",
+                          padding: "8px 12px",
+                          borderRadius: 8,
+                          background: isSelected ? "#eff6ff" : "#f8fafc",
+                          border: isSelected
+                            ? "2px solid #2563eb"
+                            : "1px solid #e2e8f0",
+                          cursor: "pointer",
                         }}
                       >
-                        <strong>{room.name}</strong>
-                        <span>{room.participants.length} learners</span>
-                      </div>
-                      {room.participants.length === 0 ? (
-                        <p
-                          className="td-subtitle"
-                          style={{ margin: "4px 0 0", fontSize: 13 }}
-                        >
-                          No learners assigned yet
-                        </p>
-                      ) : (
-                        <ul
+                        <div
                           style={{
-                            margin: "6px 0 0",
-                            paddingLeft: 18,
+                            display: "flex",
+                            justifyContent: "space-between",
+                            alignItems: "center",
                             fontSize: 13,
                           }}
                         >
-                          {room.participants.map((p) => (
-                            <li key={p.userId}>{p.fullName}</li>
-                          ))}
-                        </ul>
-                      )}
-                    </div>
-                  ))}
+                          <strong>{room.name}</strong>
+                          <span style={{ fontSize: 12 }}>
+                            {noteCount} notes · {room.participants.length} HV
+                            {unread > 0 && (
+                              <span
+                                style={{
+                                  marginLeft: 6,
+                                  padding: "1px 6px",
+                                  borderRadius: 999,
+                                  background: "#dc2626",
+                                  color: "#fff",
+                                  fontWeight: 600,
+                                }}
+                              >
+                                +{unread}
+                              </span>
+                            )}
+                          </span>
+                        </div>
+                        {room.participants.length === 0 ? (
+                          <p
+                            className="td-subtitle"
+                            style={{ margin: "4px 0 0", fontSize: 12 }}
+                          >
+                            Chưa có học viên trong phòng
+                          </p>
+                        ) : (
+                          <ul
+                            style={{
+                              margin: "6px 0 0",
+                              paddingLeft: 18,
+                              fontSize: 12,
+                            }}
+                          >
+                            {room.participants.map((p) => (
+                              <li key={p.userId}>{p.fullName}</li>
+                            ))}
+                          </ul>
+                        )}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             )}
 
-            {/* API-46: Broadcast message to all breakout rooms */}
+            {/* Giảng viên Broadcast qua WebSocket /app/session/{sessionId}/broadcast */}
             {sessionStatus === "ONGOING" && (
               <form
                 onSubmit={handleBroadcastMessage}
@@ -617,16 +1206,32 @@ export function LivePracticeView({
                   style={{ flex: 1, minWidth: 240 }}
                   value={broadcastDraft}
                   onChange={(e) => setBroadcastDraft(e.target.value)}
-                  placeholder="Broadcast announcement to all breakout rooms..."
+                  placeholder="Gửi thông báo broadcast tới tất cả các phòng..."
                 />
                 <button
                   type="submit"
                   className="td-btn td-btn--primary"
-                  disabled={isBroadcasting || !broadcastDraft.trim()}
+                  disabled={!broadcastDraft.trim() || !wsConnected}
                 >
-                  {isBroadcasting ? "Sending..." : "Broadcast"}
+                  Broadcast tới tất cả phòng
                 </button>
               </form>
+            )}
+
+            {latestBroadcast && (
+              <div
+                style={{
+                  padding: "8px 12px",
+                  borderRadius: 8,
+                  background: "#fef3c7",
+                  border: "1px solid #fcd34d",
+                  color: "#92400e",
+                  fontSize: 13,
+                }}
+              >
+                <strong>Broadcast ({latestBroadcast.time}):</strong>{" "}
+                {latestBroadcast.content}
+              </div>
             )}
 
             {broadcastNotice && (
@@ -638,58 +1243,172 @@ export function LivePracticeView({
               </p>
             )}
 
-            {/* API-48: Session Feedback list */}
-            {feedbackLoaded && (
-              <div style={{ display: "grid", gap: 8 }}>
-                <strong>Session Feedback ({feedbacks.length})</strong>
-                {feedbacks.length === 0 ? (
-                  <p className="td-subtitle" style={{ margin: 0 }}>
-                    No learner feedback submitted for this session yet.
-                  </p>
-                ) : (
-                  <ul
+            {/* API-48: Xem lại lịch sử sau khi COMPLETED (MinIO JSON, Sticky notes, Chat log, Feedbacks) */}
+            {sessionStatus === "COMPLETED" && sessionHistory && (
+              <div
+                style={{
+                  padding: 12,
+                  borderRadius: 8,
+                  background: "#f8fafc",
+                  border: "1px solid #cbd5e1",
+                  display: "grid",
+                  gap: 12,
+                }}
+              >
+                <strong>
+                  Lịch sử buổi học đã lưu ({sessionHistory.rooms.length} phòng)
+                </strong>
+
+                {sessionHistory.rooms.map((hr) => (
+                  <div
+                    key={hr.id}
                     style={{
-                      listStyle: "none",
-                      margin: 0,
-                      padding: 0,
+                      padding: 10,
+                      borderRadius: 8,
+                      background: "#ffffff",
+                      border: "1px solid #e2e8f0",
                       display: "grid",
                       gap: 8,
                     }}
                   >
-                    {feedbacks.map((fb) => (
-                      <li
-                        key={fb.id}
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                      }}
+                    >
+                      <strong>{hr.name}</strong>
+                      {hr.finalWhiteboardUrl ? (
+                        <a
+                          href={hr.finalWhiteboardUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="td-btn td-btn--outline"
+                          style={{ padding: "2px 8px", fontSize: 12 }}
+                        >
+                          Mở file JSON trên MinIO
+                        </a>
+                      ) : (
+                        <span style={{ fontSize: 12, color: "#64748b" }}>
+                          Chưa có link MinIO JSON
+                        </span>
+                      )}
+                    </div>
+
+                    <p
+                      className="td-subtitle"
+                      style={{ margin: 0, fontSize: 12 }}
+                    >
+                      {hr.notes.length} sticky note · {hr.messages.length} tin
+                      nhắn
+                    </p>
+
+                    {hr.notes.length > 0 && (
+                      <div
+                        style={{ display: "flex", flexWrap: "wrap", gap: 6 }}
+                      >
+                        {hr.notes.map((n) => (
+                          <div
+                            key={n.id}
+                            style={{
+                              padding: "6px 10px",
+                              borderRadius: 6,
+                              background: resolveNoteColor(n.color),
+                              fontSize: 12,
+                              maxWidth: 200,
+                            }}
+                          >
+                            <div>{n.content}</div>
+                            <small style={{ color: "#475569" }}>
+                              ({Math.round(n.posX)}, {Math.round(n.posY)})
+                            </small>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {hr.messages.length > 0 && (
+                      <div
                         style={{
-                          padding: "8px 12px",
-                          borderRadius: 8,
-                          background: "#f8fafc",
-                          border: "1px solid #e2e8f0",
+                          maxHeight: 140,
+                          overflowY: "auto",
+                          padding: 8,
+                          borderRadius: 6,
+                          background: "#f1f5f9",
+                          fontSize: 12,
+                          display: "grid",
+                          gap: 4,
                         }}
                       >
-                        <div
+                        {hr.messages.map((m, idx) => (
+                          <div key={`${hr.id}-msg-${idx}`}>
+                            <strong>
+                              {participantNameMap.get(m.senderId) ?? m.senderId}
+                              {m.isBroadcast ? " [Broadcast]" : ""}:
+                            </strong>{" "}
+                            <span>{m.content}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))}
+
+                {/* Đánh giá từ học viên (API-47 -> trả về trong API-48 feedbacks) */}
+                <div style={{ display: "grid", gap: 8 }}>
+                  <strong>
+                    Đánh giá buổi học từ học viên (
+                    {sessionHistory.feedbacks?.length ?? 0})
+                  </strong>
+                  {!sessionHistory.feedbacks ||
+                  sessionHistory.feedbacks.length === 0 ? (
+                    <p className="td-subtitle" style={{ margin: 0 }}>
+                      Chưa có học viên nào gửi đánh giá.
+                    </p>
+                  ) : (
+                    <ul
+                      style={{
+                        listStyle: "none",
+                        margin: 0,
+                        padding: 0,
+                        display: "grid",
+                        gap: 6,
+                      }}
+                    >
+                      {sessionHistory.feedbacks.map((fb, idx) => (
+                        <li
+                          key={`${fb.learnerId}-${idx}`}
                           style={{
-                            display: "flex",
-                            justifyContent: "space-between",
-                            fontSize: 13,
+                            padding: "8px 12px",
+                            borderRadius: 8,
+                            background: "#ffffff",
+                            border: "1px solid #e2e8f0",
                           }}
                         >
-                          <strong>{fb.learnerName ?? fb.learnerId}</strong>
-                          <span>
-                            {fb.rating != null ? `Rating: ${fb.rating}/5` : ""}
-                            {fb.participation
-                              ? ` · Participation: ${fb.participation}`
-                              : ""}
-                          </span>
-                        </div>
-                        {fb.comment && (
-                          <p style={{ margin: "4px 0 0", fontSize: 14 }}>
-                            {fb.comment}
-                          </p>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                )}
+                          <div
+                            style={{
+                              display: "flex",
+                              justifyContent: "space-between",
+                              fontSize: 13,
+                            }}
+                          >
+                            <strong>
+                              {participantNameMap.get(fb.learnerId) ??
+                                fb.learnerId}
+                            </strong>
+                            <span>Đánh giá: {fb.rating}/5 ★</span>
+                          </div>
+                          {fb.comment && (
+                            <p style={{ margin: "4px 0 0", fontSize: 13 }}>
+                              {fb.comment}
+                            </p>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
               </div>
             )}
           </div>
@@ -706,6 +1425,7 @@ export function LivePracticeView({
         )}
       </section>
 
+      {/* Bảng Whiteboard & Chat tách biệt cho phòng đang chọn */}
       <div
         className={`td-live-layout ${
           chatOpen ? "" : "td-live-layout--chat-closed"
@@ -713,115 +1433,225 @@ export function LivePracticeView({
       >
         <section className="td-live-stage">
           <div className="td-live-stage__topbar">
-            <span>Meeting room</span>
-            <span className="td-live-participant-count">
-              {allParticipants.length > 0
-                ? `${allParticipants.length + 1} participants`
-                : "3 participants (demo)"}
+            <span>
+              Bảng chung ·{" "}
+              <strong>{currentRoom?.name ?? "Chưa chọn phòng"}</strong>
+              {sessionStatus === "COMPLETED" && (
+                <span style={{ marginLeft: 8, fontSize: 12, color: "#64748b" }}>
+                  (Đã khoá)
+                </span>
+              )}
             </span>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              {NOTE_PALETTE.map((c) => (
+                <button
+                  key={c.hex}
+                  type="button"
+                  aria-label={`${c.label} note`}
+                  disabled={!isBoardInteractive}
+                  onClick={() => setSelectedNoteColor(c.hex)}
+                  style={{
+                    width: 20,
+                    height: 20,
+                    borderRadius: "50%",
+                    background: c.hex,
+                    border:
+                      selectedNoteColor === c.hex
+                        ? "2px solid #0f172a"
+                        : "1px solid #cbd5e1",
+                    cursor: isBoardInteractive ? "pointer" : "not-allowed",
+                  }}
+                />
+              ))}
+              <button
+                type="button"
+                className="td-btn td-btn--primary"
+                style={{ padding: "4px 10px", fontSize: 13 }}
+                disabled={!isBoardInteractive || !currentRoom}
+                onClick={handleAddNote}
+              >
+                + Sticky note
+              </button>
+              <button
+                type="button"
+                className="td-btn td-btn--outline"
+                style={{ padding: "4px 10px", fontSize: 13 }}
+                onClick={() => setChatOpen((v) => !v)}
+              >
+                {chatOpen ? "Ẩn chat" : "Hiện chat"}
+              </button>
+            </div>
           </div>
 
-          <div className="td-live-video-grid">
-            <article className="td-live-video-tile td-live-video-tile--main">
-              <div className="td-live-avatar td-live-avatar--large">T</div>
-              <strong>You · Teacher</strong>
-              <span className="td-live-video-state">
-                {cameraOn ? "Camera enabled (preview UI)" : "Camera is off"}
-              </span>
-              <span className="td-live-name-tag">
-                {micOn ? "🎙 Microphone on" : "🔇 Microphone off"}
-              </span>
-            </article>
-
-            {allParticipants.length > 0 ? (
-              allParticipants.map((participant, index) => (
-                <article
-                  className="td-live-video-tile"
-                  key={`${participant.roomId}-${participant.userId}`}
-                >
-                  <div
-                    className={`td-live-avatar ${
-                      index % 2 === 1 ? "td-live-avatar--purple" : ""
-                    }`}
-                  >
-                    {participant.fullName.trim().charAt(0).toUpperCase() || "L"}
-                  </div>
-                  <strong>{participant.fullName}</strong>
-                  <span className="td-live-name-tag">
-                    {participant.roomName}
-                  </span>
-                </article>
-              ))
+          <div
+            style={{
+              position: "relative",
+              minHeight: 380,
+              background: "#ffffff",
+              borderRadius: 12,
+              border: "1px solid #e2e8f0",
+              overflow: "auto",
+            }}
+          >
+            {activeNotes.length === 0 ? (
+              <p
+                className="td-subtitle"
+                style={{ padding: 24, margin: 0, textAlign: "center" }}
+              >
+                {sessionStatus !== "ONGOING"
+                  ? "Bảng ghi chú chỉ hoạt động khi buổi học đang diễn ra (ONGOING)."
+                  : `Chưa có sticky note nào trong ${currentRoom?.name ?? "phòng này"}. Bấm "+ Sticky note" để tạo mới.`}
+              </p>
             ) : (
-              <>
-                <article className="td-live-video-tile">
-                  <div className="td-live-avatar">A</div>
-                  <strong>Alex Nguyen</strong>
-                  <span className="td-live-name-tag">Participant demo</span>
-                </article>
+              activeNotes.map((note) => {
+                const isDragging = dragPreviewRef.current?.noteId === note.id;
+                const displayX = isDragging
+                  ? dragPreviewRef.current!.currX
+                  : note.posX;
+                const displayY = isDragging
+                  ? dragPreviewRef.current!.currY
+                  : note.posY;
+                const draftValue = noteDrafts[note.id] ?? note.content;
 
-                <article className="td-live-video-tile">
-                  <div className="td-live-avatar td-live-avatar--purple">M</div>
-                  <strong>Minh Tran</strong>
-                  <span className="td-live-name-tag">Participant demo</span>
-                </article>
-              </>
+                return (
+                  <div
+                    key={note.id}
+                    style={{
+                      position: "absolute",
+                      left: displayX,
+                      top: displayY,
+                      width: 184,
+                      minHeight: 132,
+                      padding: 10,
+                      borderRadius: 8,
+                      background: resolveNoteColor(note.color),
+                      boxShadow: "0 2px 6px rgba(0,0,0,0.08)",
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 6,
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        cursor: isBoardInteractive ? "grab" : "default",
+                        fontSize: 11,
+                        fontWeight: 600,
+                        color: "#334155",
+                        userSelect: "none",
+                      }}
+                      onPointerDown={(e) => {
+                        if (!isBoardInteractive) return;
+                        e.currentTarget.setPointerCapture(e.pointerId);
+                        dragPreviewRef.current = {
+                          noteId: note.id,
+                          startX: e.clientX,
+                          startY: e.clientY,
+                          origX: note.posX,
+                          origY: note.posY,
+                          currX: note.posX,
+                          currY: note.posY,
+                        };
+                        setDragTick((t) => t + 1);
+                      }}
+                      onPointerMove={(e) => {
+                        if (
+                          !dragPreviewRef.current ||
+                          dragPreviewRef.current.noteId !== note.id
+                        ) {
+                          return;
+                        }
+                        dragPreviewRef.current.currX = Math.max(
+                          0,
+                          dragPreviewRef.current.origX +
+                            e.clientX -
+                            dragPreviewRef.current.startX,
+                        );
+                        dragPreviewRef.current.currY = Math.max(
+                          0,
+                          dragPreviewRef.current.origY +
+                            e.clientY -
+                            dragPreviewRef.current.startY,
+                        );
+                        setDragTick((t) => t + 1);
+                      }}
+                      onPointerUp={() => {
+                        const drag = dragPreviewRef.current;
+                        if (drag && drag.noteId === note.id) {
+                          dragPreviewRef.current = null;
+                          setDragTick((t) => t + 1);
+                          if (
+                            drag.currX !== drag.origX ||
+                            drag.currY !== drag.origY
+                          ) {
+                            handleSendNoteUpdate(note, {
+                              content: draftValue,
+                              posX: drag.currX,
+                              posY: drag.currY,
+                            });
+                          }
+                        }
+                      }}
+                    >
+                      <span>⋮⋮ {note.createdBy}</span>
+                      {isBoardInteractive && (
+                        <button
+                          type="button"
+                          aria-label="Delete sticky note"
+                          onClick={() => handleDeleteNote(note.id)}
+                          style={{
+                            border: "none",
+                            background: "transparent",
+                            cursor: "pointer",
+                            fontWeight: 700,
+                            color: "#334155",
+                          }}
+                        >
+                          ×
+                        </button>
+                      )}
+                    </div>
+                    <textarea
+                      aria-label="Sticky note content"
+                      value={draftValue}
+                      maxLength={500}
+                      disabled={!isBoardInteractive}
+                      onChange={(e) =>
+                        setNoteDrafts((prev) => ({
+                          ...prev,
+                          [note.id]: e.target.value,
+                        }))
+                      }
+                      onBlur={() => {
+                        const nextText = (
+                          noteDrafts[note.id] ?? note.content
+                        ).trim();
+                        if (nextText && nextText !== note.content) {
+                          handleSendNoteUpdate(note, { content: nextText });
+                        }
+                        setNoteDrafts((prev) => {
+                          const copy = { ...prev };
+                          delete copy[note.id];
+                          return copy;
+                        });
+                      }}
+                      rows={3}
+                      style={{
+                        width: "100%",
+                        border: "none",
+                        background: "transparent",
+                        resize: "none",
+                        fontSize: 13,
+                        color: "#0f172a",
+                        outline: "none",
+                      }}
+                    />
+                  </div>
+                );
+              })
             )}
-          </div>
-
-          <div className="td-live-controls">
-            <button
-              type="button"
-              className={`td-live-control ${
-                micOn ? "" : "td-live-control--off"
-              }`}
-              onClick={() => setMicOn((value) => !value)}
-            >
-              <span>{micOn ? "🎙" : "🔇"}</span>
-              {micOn ? "Mute" : "Unmute"}
-            </button>
-
-            <button
-              type="button"
-              className={`td-live-control ${
-                cameraOn ? "" : "td-live-control--off"
-              }`}
-              onClick={() => setCameraOn((value) => !value)}
-            >
-              <span>{cameraOn ? "📹" : "🚫"}</span>
-              {cameraOn ? "Stop video" : "Start video"}
-            </button>
-
-            <button
-              type="button"
-              className={`td-live-control ${
-                handRaised ? "td-live-control--raised" : ""
-              }`}
-              onClick={() => setHandRaised((value) => !value)}
-            >
-              <span>✋</span>
-              {handRaised ? "Lower hand" : "Raise hand"}
-            </button>
-
-            <button
-              type="button"
-              className={`td-live-control ${
-                chatOpen ? "td-live-control--active" : ""
-              }`}
-              onClick={() => setChatOpen((value) => !value)}
-            >
-              <span>💬</span>
-              {chatOpen ? "Hide chat" : "Show chat"}
-            </button>
-
-            <button
-              type="button"
-              className="td-live-control td-live-control--leave"
-              onClick={onBack}
-            >
-              <span>↗</span>
-              Leave
-            </button>
           </div>
         </section>
 
@@ -829,8 +1659,8 @@ export function LivePracticeView({
           <aside className="td-live-chat">
             <header className="td-live-chat__header">
               <div>
-                <h2>Meeting chat</h2>
-                <p>Messages in this session</p>
+                <h2>Chat · {currentRoom?.name ?? "Room"}</h2>
+                <p>Tin nhắn tách biệt chỉ trong phòng này</p>
               </div>
               <button
                 type="button"
@@ -844,11 +1674,24 @@ export function LivePracticeView({
 
             <div className="td-live-chat__messages">
               <p className="td-live-chat__notice">
-                Welcome to the meeting. Keep messages relevant to the lesson.
+                Phòng này độc lập hoàn toàn với các phòng khác (chỉ nhận thêm
+                thông báo broadcast từ giảng viên).
               </p>
 
-              {messages.map((message) => (
-                <article className="td-live-message" key={message.id}>
+              {activeMessages.map((message) => (
+                <article
+                  className="td-live-message"
+                  key={message.id}
+                  style={
+                    message.isBroadcast
+                      ? {
+                          background: "#fef3c7",
+                          borderRadius: 8,
+                          padding: "6px 8px",
+                        }
+                      : undefined
+                  }
+                >
                   <div className="td-live-message__meta">
                     <strong>{message.author}</strong>
                     <time>{message.time}</time>
@@ -860,21 +1703,26 @@ export function LivePracticeView({
 
             <form className="td-live-chat__form" onSubmit={sendMessage}>
               <label className="td-sr-only" htmlFor="td-live-chat-input">
-                Write a chat message
+                Viết tin nhắn
               </label>
               <textarea
                 id="td-live-chat-input"
                 value={draft}
+                disabled={!isBoardInteractive || !currentRoom}
                 onChange={(event) => setDraft(event.target.value)}
-                placeholder="Message everyone..."
+                placeholder={
+                  isBoardInteractive
+                    ? `Nhắn tin vào ${currentRoom?.name ?? "phòng"}...`
+                    : "Chỉ gửi được tin nhắn khi buổi học ONGOING..."
+                }
                 rows={2}
               />
               <button
                 type="submit"
                 className="td-btn td-btn--primary"
-                disabled={!draft.trim()}
+                disabled={!draft.trim() || !isBoardInteractive || !currentRoom}
               >
-                Send
+                Gửi
               </button>
             </form>
           </aside>

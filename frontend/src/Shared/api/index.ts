@@ -20,13 +20,26 @@ export {
   getLiveSessionDetail,
   getLiveSessionHistory,
   getSessionFeedbacks,
+  saveSessionWhiteboards,
+  updateLiveSessionStatus,
   type LiveParticipantDto,
   type LiveRoomDto,
+  type LiveRoomHistoryDto,
+  type LiveNoteDto,
+  type LiveMessageDto,
   type LiveSessionDetailDto,
+  type LiveSessionHistoryDto,
   type LiveSessionSummaryDto,
   type ParticipationLevel,
+  type SaveWhiteboardRoomResultDto,
   type SessionFeedbackDto,
 } from "./liveApi";
+export {
+  createStompClient,
+  type StompClient,
+  type StompFrame,
+  type StompSubscription,
+} from "./stompClient";
 export {
   loginApi,
   logoutApi,
@@ -80,7 +93,4 @@ export {
   getAssignmentSubmissions,
   type AssignmentSubmissionsQuery,
 } from "./assignmentApi";
-export {
-  getCourseMetrics,
-  type CourseMetricsQuery,
-} from "./metricsApi";
+export { getCourseMetrics, type CourseMetricsQuery } from "./metricsApi";
