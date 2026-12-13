@@ -2,6 +2,7 @@ package com.class2life.controller.enrolment;
 
 import com.class2life.common.ApiResponse;
 import com.class2life.common.PageResponse;
+import com.class2life.dto.enrolment.CourseLearnerResponse;
 import com.class2life.dto.enrolment.CourseMetricsResponse;
 import com.class2life.dto.enrolment.CourseProgressResponse;
 import com.class2life.dto.enrolment.EnrolmentResponse;
@@ -15,6 +16,7 @@ import org.springframework.data.web.PageableDefault;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.List;
 import java.util.UUID;
 
 @RestController
@@ -59,6 +61,12 @@ public class EnrolmentController {
     @GetMapping("/courses/{courseId}/progress")
     public ApiResponse<CourseProgressResponse> getProgress(@PathVariable UUID courseId) {
         return new ApiResponse<>(true, "Progress retrieved", enrolmentService.getProgress(courseId));
+    }
+
+    // API-51: learners enrolled in the course (course owner or admin)
+    @GetMapping("/courses/{courseId}/learners")
+    public ApiResponse<List<CourseLearnerResponse>> courseLearners(@PathVariable UUID courseId) {
+        return new ApiResponse<>(true, "Learners retrieved", enrolmentService.courseLearners(courseId));
     }
 
     // API-24: paged, optional ?courseId

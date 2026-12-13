@@ -157,6 +157,22 @@ public class EnrolmentService {
         }));
     }
 
+    // API-51: learners enrolled in a course, so its owner can assign them to breakout groups
+    // without knowing their IDs. Owner or admin only: other instructors must not see who studies here.
+    @Transactional(readOnly = true)
+    public List<CourseLearnerResponse> courseLearners(UUID courseId) {
+        User actor = currentUser();
+        Course course = courseRepository.findById(courseId)
+                .orElseThrow(() -> new ApiException(ErrorCode.COURSE_NOT_FOUND));
+        boolean owner = course.getInstructor() != null && course.getInstructor().getId().equals(actor.getId());
+        if (actor.getRole() != UserRole.ADMIN && !owner)
+            throw new ApiException(ErrorCode.FORBIDDEN);
+        return enrolmentRepository.findByCourseIdOrderByUserFullNameAsc(courseId).stream()
+                .map(e -> new CourseLearnerResponse(e.getUser().getId(), e.getUser().getFullName(),
+                        e.getUser().getEmail(), e.getCompletionStatus(), e.getEnrolledAt()))
+                .toList();
+    }
+
     private CourseProgressResponse progressFor(Enrolment e, List<Lesson> lessons) {
         Map<UUID, LessonProgress> byLesson = new HashMap<>();
         for (LessonProgress p : lessonProgressRepository.findByEnrolmentId(e.getId())) byLesson.put(p.getLesson().getId(), p);

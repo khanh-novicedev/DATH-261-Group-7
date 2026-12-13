@@ -25,6 +25,19 @@ export interface UpdateLiveSessionStatusPayload {
   status: SessionStatus; // "ONGOING" | "COMPLETED"
 }
 
+export interface CourseLearnerDto {
+  learnerId: UUID;
+  fullName: string;
+  email: string;
+  completionStatus: "IN_PROGRESS" | "COMPLETED";
+  enrolledAt: string;
+}
+
+// API-51: GET /api/courses/{courseId}/learners (course owner or admin)
+export function getCourseLearnersApi(courseId: UUID): Promise<CourseLearnerDto[]> {
+  return unwrap(apiClient.get(`/courses/${courseId}/learners`));
+}
+
 // API-42: POST /api/live
 export function createLiveSessionApi(
   payload: CreateLiveSessionPayload,

@@ -161,6 +161,43 @@ class EnrolmentServiceTest {
         verify(enrolmentRepository).delete(enrolment);
     }
 
+    // Rule: the course owner can list who is enrolled, so they can assign breakout groups without knowing IDs
+    @Test
+    void courseLearners_Owner_ReturnsEnrolledLearners() {
+        User owner = loginAs("instructor@class2life.com", UserRole.INSTRUCTOR);
+        Course course = course(CourseStatus.PUBLISHED);
+        course.setInstructor(owner);
+        User learner = new User();
+        learner.setId(UUID.randomUUID());
+        learner.setFullName("Learner A");
+        learner.setEmail("a@class2life.com");
+        when(courseRepository.findById(course.getId())).thenReturn(Optional.of(course));
+        when(enrolmentRepository.findByCourseIdOrderByUserFullNameAsc(course.getId()))
+                .thenReturn(List.of(enrolment(learner, course)));
+
+        var learners = enrolmentService.courseLearners(course.getId());
+
+        assertEquals(1, learners.size());
+        assertEquals(learner.getId(), learners.getFirst().learnerId());
+        assertEquals("Learner A", learners.getFirst().fullName());
+    }
+
+    // Rule: another instructor must not see who is enrolled in a course they do not own
+    @Test
+    void courseLearners_OtherInstructor_ThrowsForbidden() {
+        loginAs("other@class2life.com", UserRole.INSTRUCTOR);
+        Course course = course(CourseStatus.PUBLISHED);
+        User owner = new User();
+        owner.setId(UUID.randomUUID());
+        course.setInstructor(owner);
+        when(courseRepository.findById(course.getId())).thenReturn(Optional.of(course));
+
+        ApiException ex = assertThrows(ApiException.class, () -> enrolmentService.courseLearners(course.getId()));
+
+        assertEquals(ErrorCode.FORBIDDEN, ex.getErrorCode());
+        verify(enrolmentRepository, never()).findByCourseIdOrderByUserFullNameAsc(any());
+    }
+
     private User loginAs(String email, UserRole role) {
         User user = new User();
         user.setId(UUID.randomUUID());

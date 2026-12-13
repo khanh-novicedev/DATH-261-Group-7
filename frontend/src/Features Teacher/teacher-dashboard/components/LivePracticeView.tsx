@@ -18,8 +18,10 @@ import type { SessionStatus } from "@shared/types";
 import { ChevronRightIcon } from "./Icons";
 import {
   createLiveSessionApi,
+  getCourseLearnersApi,
   saveLiveSessionWhiteboardsApi,
   updateLiveSessionStatusApi,
+  type CourseLearnerDto,
   type TeacherLiveSessionDto,
 } from "../api/teacherLiveApi";
 import type { Course, Lesson } from "../types/course";
@@ -153,6 +155,9 @@ export function LivePracticeView({
     lesson.openAt ? lesson.openAt.slice(0, 16) : defaultScheduledLocal(),
   );
   const [bulkLearnerIdsText, setBulkLearnerIdsText] = useState("");
+  // API-51: enrolled learners, so the teacher never has to look up IDs
+  const [courseLearners, setCourseLearners] = useState<CourseLearnerDto[]>([]);
+  const [isLoadingLearners, setIsLoadingLearners] = useState(false);
   const [draftRooms, setDraftRooms] = useState<DraftRoomInput[]>([
     { id: "draft-1", name: "Group 1", learnerIdsText: "" },
     { id: "draft-2", name: "Group 2", learnerIdsText: "" },
@@ -674,6 +679,30 @@ export function LivePracticeView({
     );
   };
 
+  // API-51: fills the bulk box with every enrolled learner; "Distribute evenly" then splits them into groups
+  const handleLoadEnrolledLearners = async () => {
+    setIsLoadingLearners(true);
+    setSessionError("");
+    try {
+      const learners = await getCourseLearnersApi(course.id);
+      setCourseLearners(learners);
+      if (learners.length === 0) {
+        setSessionError("No learners are enrolled in this course yet.");
+        return;
+      }
+      setBulkLearnerIdsText(learners.map((l) => l.learnerId).join(", "));
+    } catch {
+      setSessionError("Could not load the enrolled learners. Please try again.");
+    } finally {
+      setIsLoadingLearners(false);
+    }
+  };
+
+  const learnerNameById = useMemo(
+    () => new Map(courseLearners.map((l) => [l.learnerId, l.fullName])),
+    [courseLearners],
+  );
+
   const handleAutoDistributeLearners = () => {
     const { valid, invalid } = parseLearnerUuids(bulkLearnerIdsText);
     if (invalid.length > 0) {
@@ -1040,6 +1069,18 @@ export function LivePracticeView({
             <button
               type="button"
               className="td-btn td-btn--outline"
+              onClick={handleLoadEnrolledLearners}
+              disabled={isLoadingLearners}
+            >
+              {isLoadingLearners
+                ? "Loading..."
+                : courseLearners.length > 0
+                  ? `Reload enrolled learners (${courseLearners.length})`
+                  : "Load enrolled learners"}
+            </button>
+            <button
+              type="button"
+              className="td-btn td-btn--outline"
               onClick={handleAutoDistributeLearners}
             >
               Distribute evenly across {draftRooms.length} groups
@@ -1116,6 +1157,13 @@ export function LivePracticeView({
                     )
                   }
                 />
+                {courseLearners.length > 0 && r.learnerIdsText.trim() && (
+                  <span style={{ fontSize: 12, color: "#475569" }}>
+                    {parseLearnerUuids(r.learnerIdsText)
+                      .valid.map((id) => learnerNameById.get(id) ?? "Unknown learner")
+                      .join(", ")}
+                  </span>
+                )}
               </div>
             ))}
           </div>

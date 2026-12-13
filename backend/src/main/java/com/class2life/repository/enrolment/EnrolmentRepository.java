@@ -27,6 +27,10 @@ public interface EnrolmentRepository extends JpaRepository<Enrolment, UUID> {
     Page<Enrolment> findByUserIdAndCompletionStatusOrderByEnrolledAtDesc(UUID userId, CompletionStatus status, Pageable pageable);
     List<Enrolment> findByCourseId(UUID courseId);
 
+    // API-51: a course's learners by name; user fetched in the same query
+    @EntityGraph(attributePaths = "user")
+    List<Enrolment> findByCourseIdOrderByUserFullNameAsc(UUID courseId);
+
     // API-24 batch counts: one row per course -> [courseId, count]
     @Query("select e.course.id, count(e) from Enrolment e where e.course.id in :courseIds group by e.course.id")
     List<Object[]> countByCourseIds(@Param("courseIds") Collection<UUID> courseIds);

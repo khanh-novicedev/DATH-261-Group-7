@@ -107,6 +107,7 @@ The API spec for the Class2Life backend, converted from `Class2Life_API_List.xls
 | API-47 | POST | `/api/live-sessions/{sessionId}/feedbacks` | Student | Leader | Added |  |
 | API-48 | GET | `/api/live-sessions/{sessionId}/history` | Student, Teacher | Leader | FE list |  |
 | API-50 | GET | `/api/live-sessions/{sessionId}/rooms/{roomId}/state` | Student, Teacher | Leader | Added |  |
+| API-51 | GET | `/api/courses/{courseId}/learners` | Teacher, Admin | Leader | Added |  |
 | API-49 | GET | `/api/users/{userId}` | Admin | Leader | Added |  |
 
 ## Endpoint details
@@ -2030,6 +2031,34 @@ Order on page load or reconnect: CONNECT, subscribe to the room chat and notes t
 - 401 `UNAUTHORIZED`
 - 403 `NOT_IN_ROOM`
 - 404 `SESSION_NOT_FOUND`, `ROOM_NOT_FOUND` (also when the room is not in this session)
+
+#### API-51: GET `/api/courses/{courseId}/learners`
+
+**Roles:** Teacher, Admin · **Owner:** Leader · **Source:** Added
+
+The learners enrolled in a course, sorted by name. The live-session form uses it to fill breakout groups (API-42 takes learner IDs), so the instructor never has to look IDs up. Allowed: the course's instructor, or an admin. Not paged.
+
+**Response `200`:**
+```json
+{
+  "success": true,
+  "message": "Learners retrieved",
+  "data": [
+    {
+      "learnerId": "780bb2e0-9875-4505-a7c2-2a5c5193064a",
+      "fullName": "Learner A",
+      "email": "a@class2life.com",
+      "completionStatus": "IN_PROGRESS",
+      "enrolledAt": "2026-12-13T20:29:43.000000"
+    }
+  ]
+}
+```
+
+**Errors:**
+- 401 `UNAUTHORIZED`
+- 403 `FORBIDDEN` (a learner, or an instructor who does not own the course)
+- 404 `COURSE_NOT_FOUND`
 
 ### Live classroom message contract (STOMP)
 
