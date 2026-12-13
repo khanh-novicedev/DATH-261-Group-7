@@ -11,6 +11,7 @@ import io.minio.SetBucketPolicyArgs;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -21,6 +22,7 @@ import java.util.UUID;
 @Service
 @Slf4j
 @RequiredArgsConstructor
+@ConditionalOnProperty(name = "app.storage.provider", havingValue = "minio", matchIfMissing = true)
 public class MinioFileStorageService implements FileStorageService {
 
     // Keeps the stored URL under file_url varchar(255): base + bucket + folder + UUID take about 120 characters
@@ -57,7 +59,7 @@ public class MinioFileStorageService implements FileStorageService {
 
     @Override
     public String uploadFile(MultipartFile file, String directory) {
-        String key = directory.strip() + "/" + UUID.randomUUID() + "-" + cleanFilename(file.getOriginalFilename());
+        String key = directory.strip() + "/" + UUID.randomUUID() + "-" + cleanFilename(file.getOriginalFilename(), MAX_FILENAME_LENGTH);
         try (InputStream in = file.getInputStream()) {
             if (!bucketReady) {
                 ensureBucket();
@@ -112,18 +114,19 @@ public class MinioFileStorageService implements FileStorageService {
         bucketReady = true;
     }
 
-    // Keeps only the last path segment, replaces unsafe characters, and caps the length (keeping the extension)
-    private static String cleanFilename(String originalFilename) {
+    // Keeps only the last path segment, replaces unsafe characters, and caps the length (keeping the extension).
+    // Shared with SupabaseFileStorageService, whose longer URLs leave less room for the name.
+    static String cleanFilename(String originalFilename, int maxLength) {
         String name = originalFilename == null ? "file" : originalFilename;
         name = name.substring(Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\')) + 1);
         name = name.replaceAll("[^A-Za-z0-9._-]", "_");
         if (name.isBlank()) {
             name = "file";
         }
-        if (name.length() > MAX_FILENAME_LENGTH) {
+        if (name.length() > maxLength) {
             int dot = name.lastIndexOf('.');
             String ext = (dot > 0 && name.length() - dot <= 10) ? name.substring(dot) : "";
-            name = name.substring(0, MAX_FILENAME_LENGTH - ext.length()) + ext;
+            name = name.substring(0, maxLength - ext.length()) + ext;
         }
         return name;
     }
