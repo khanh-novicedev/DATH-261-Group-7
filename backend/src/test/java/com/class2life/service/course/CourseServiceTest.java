@@ -1,6 +1,6 @@
 
 package com.class2life.service.course;
-
+import com.class2life.service.audit.AdminAuditLogService;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.mockito.ArgumentMatchers.any;
@@ -69,6 +69,8 @@ class CourseServiceTest {
     @InjectMocks
     private CourseService courseService;
 
+    @Mock
+    private AdminAuditLogService adminAuditLogService;
     @Test
     void createCourse_Success() {
         CreateCourseRequest request = new CreateCourseRequest(
@@ -291,6 +293,71 @@ class CourseServiceTest {
                 new UsernamePasswordAuthenticationToken(email, null, java.util.Collections.emptyList()));
         when(userRepository.findByEmail(email)).thenReturn(Optional.of(user));
         return user;
+    }
+    // Rule: an instructor cannot remove a lesson that learners have already used
+    // (progress, assignments, Q&A or live sessions). Guards bug fix 5a769ae.
+    @Test
+    void updateCourse_RemovesLessonInUse_ThrowsLessonInUseAndDeletesNothing() {
+        User instructor = loginAs("instructor@class2life.com", UserRole.INSTRUCTOR);
+        Course course = new Course();
+        course.setId(UUID.randomUUID());
+        course.setInstructor(instructor);
+        Lesson usedLesson = new Lesson();
+        usedLesson.setId(UUID.randomUUID());
+        usedLesson.setCourse(course);
+        when(courseRepository.findById(course.getId())).thenReturn(Optional.of(course));
+        when(lessonRepository.findByCourseIdOrderBySequenceNumberAsc(course.getId())).thenReturn(List.of(usedLesson));
+        when(lessonRepository.anyLessonInUse(any())).thenReturn(true);
+
+        // the update sends no lessons, so the existing (used) lesson would be removed
+        UpdateCourseRequest request = new UpdateCourseRequest("New title", "New description", "Soft Skills", null, List.of());
+
+        ApiException ex = assertThrows(ApiException.class, () -> courseService.updateCourse(course.getId(), request));
+
+        assertEquals(ErrorCode.LESSON_IN_USE, ex.getErrorCode());
+        verify(lessonRepository, never()).deleteAll(any());
+        verify(lessonRepository, never()).saveAll(any());
+    }
+
+    // Rule: a course whose lessons are in use cannot be deleted (it should be hidden instead).
+    // Guards bug fix 5a769ae.
+    @Test
+    void deleteCourse_LessonsInUse_ThrowsLessonInUseAndDeletesNothing() {
+        User instructor = loginAs("instructor@class2life.com", UserRole.INSTRUCTOR);
+        Course course = new Course();
+        course.setId(UUID.randomUUID());
+        course.setInstructor(instructor);
+        Lesson usedLesson = new Lesson();
+        usedLesson.setId(UUID.randomUUID());
+        usedLesson.setCourse(course);
+        when(courseRepository.findById(course.getId())).thenReturn(Optional.of(course));
+        when(lessonRepository.findByCourseIdOrderBySequenceNumberAsc(course.getId())).thenReturn(List.of(usedLesson));
+        when(lessonRepository.anyLessonInUse(any())).thenReturn(true);
+
+        ApiException ex = assertThrows(ApiException.class, () -> courseService.deleteCourse(course.getId()));
+
+        assertEquals(ErrorCode.LESSON_IN_USE, ex.getErrorCode());
+        verify(lessonRepository, never()).deleteAll(any());
+        verify(courseRepository, never()).delete(any());
+    }
+
+    // Rule: when an administrator publishes or hides someone else's course,
+    // the action is written to the audit log
+    @Test
+    void changeCourseStatus_ByAdmin_ChangesStatusAndWritesAuditLog() {
+        User admin = loginAs("admin@class2life.com", UserRole.ADMIN);
+        User owner = new User();
+        owner.setId(UUID.randomUUID());
+        Course course = new Course();
+        course.setId(UUID.randomUUID());
+        course.setInstructor(owner);
+        course.setStatus(CourseStatus.PUBLISHED);
+        when(courseRepository.findById(course.getId())).thenReturn(Optional.of(course));
+
+        courseService.changeCourseStatus(course.getId(), CourseStatus.HIDDEN);
+
+        assertEquals(CourseStatus.HIDDEN, course.getStatus());
+        verify(adminAuditLogService).writeAuditLog(admin, "CHANGE_COURSE_STATUS", "courses", course.getId());
     }
 
     @AfterEach
