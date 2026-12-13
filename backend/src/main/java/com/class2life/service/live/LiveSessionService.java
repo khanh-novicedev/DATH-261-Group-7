@@ -55,6 +55,7 @@ public class LiveSessionService {
     private final SessionFeedbackRepository sessionFeedbackRepository;
     private final WhiteboardNoteRepository whiteboardNoteRepository;
     private final RoomMessageRepository roomMessageRepository;
+    private final WhiteboardNoteStore whiteboardNoteStore;
 
     @Transactional
     public LiveSessionResponse createLiveSession(CreateLiveSessionRequest createLiveSessionRequest) {
@@ -315,6 +316,39 @@ public class LiveSessionService {
                 SessionHistoryResponse.SessionInfo.from(liveSession),
                 roomHistories,
                 feedbacks.stream().map(SessionHistoryResponse.FeedbackItem::from).toList());
+    }
+
+    /**
+     * Room state: the current board and the chat so far, so a client can redraw a room after a
+     * reload or a reconnect (the STOMP topics only carry events from the moment you subscribe).
+     * Notes come from Redis while the board is live, and from whiteboard_notes once the room's
+     * board has been saved (finalWhiteboardUrl set). Access = the host, or a participant of the room.
+     */
+    @Transactional(readOnly = true)
+    public RoomStateResponse getRoomState(UUID sessionId, UUID roomId) {
+        User currentUser = currentUser();
+        LiveSession liveSession = liveSessionRepository.findById(sessionId)
+                .orElseThrow(() -> new ApiException(ErrorCode.SESSION_NOT_FOUND));
+        BreakoutRoom room = breakoutRoomRepository.findById(roomId)
+                .filter(r -> r.getSession().getId().equals(sessionId))
+                .orElseThrow(() -> new ApiException(ErrorCode.ROOM_NOT_FOUND));
+
+        boolean isHost = liveSession.getHost().getId().equals(currentUser.getId());
+        if (!isHost && !roomParticipationRepository.existsByRoomIdAndUserEmail(roomId, currentUser.getEmail())) {
+            throw new ApiException(ErrorCode.NOT_IN_ROOM);
+        }
+
+        List<NoteDto> notes = room.getFinalWhiteboardUrl() == null
+                ? whiteboardNoteStore.findAll(roomId)
+                : whiteboardNoteRepository.findByRoomIdIn(List.of(roomId)).stream()
+                        .map(n -> new NoteDto(n.getId(), n.getContent(), n.getPosX(), n.getPosY(),
+                                n.getColor(), n.getCreatedBy().getId()))
+                        .toList();
+        List<RoomMessageResponse> messages = roomMessageRepository.findByRoomIdOrderBySentAtAsc(roomId).stream()
+                .map(RoomMessageResponse::from)
+                .toList();
+
+        return new RoomStateResponse(roomId, liveSession.getSessionStatus(), notes, messages);
     }
 
     private User currentUser() {

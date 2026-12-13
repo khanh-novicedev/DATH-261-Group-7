@@ -106,6 +106,7 @@ The API spec for the Class2Life backend, converted from `Class2Life_API_List.xls
 | API-46 | POST | `/api/live-sessions/{sessionId}/whiteboard/save` | Teacher (or the system) | Leader | FE list |  |
 | API-47 | POST | `/api/live-sessions/{sessionId}/feedbacks` | Student | Leader | Added |  |
 | API-48 | GET | `/api/live-sessions/{sessionId}/history` | Student, Teacher | Leader | FE list |  |
+| API-50 | GET | `/api/live-sessions/{sessionId}/rooms/{roomId}/state` | Student, Teacher | Leader | Added |  |
 | API-49 | GET | `/api/users/{userId}` | Admin | Leader | Added |  |
 
 ## Endpoint details
@@ -1993,6 +1994,43 @@ After the session: the whiteboard and notes of each room, the saved chat, and th
 - 403 `NOT_IN_SESSION`
 - 404 `SESSION_NOT_FOUND`
 
+#### API-50: GET `/api/live-sessions/{sessionId}/rooms/{roomId}/state`
+
+**Roles:** Student, Teacher · **Owner:** Leader · **Source:** Added
+
+The current state of one room: the board as it is now and the chat so far. Call it when the live page opens, after a refresh and after a reconnect, because the STOMP topics only carry events sent after you subscribe. Works in any status. While the board is live the notes come from Redis; once the room's board has been saved (COMPLETED or API-46) they come from the database. Allowed: the host, or a participant of that room.
+
+| | |
+|---|---|
+| Path variables | `sessionId`, `roomId` |
+| Query params | none |
+| Headers | `Authorization: Bearer <accessToken>` |
+
+**Body:** none
+
+**Response (200), the `data` part**
+
+```json
+{
+  "roomId": "uuid",
+  "status": "ONGOING",
+  "notes": [
+    { "id": "uuid", "content": "...", "posX": 10.5, "posY": 20.0, "color": "yellow", "createdBy": "uuid" }
+  ],
+  "messages": [
+    { "id": "uuid", "roomId": "uuid", "senderId": "uuid", "senderName": "...", "content": "...", "isBroadcast": false, "sentAt": "..." }
+  ]
+}
+```
+
+Order on page load or reconnect: CONNECT, subscribe to the room chat and notes topics (buffer incoming events), call this endpoint and draw from it, then apply the buffered events (skip chat ids already shown; a note event replaces the note with the same id).
+
+**Errors**
+
+- 401 `UNAUTHORIZED`
+- 403 `NOT_IN_ROOM`
+- 404 `SESSION_NOT_FOUND`, `ROOM_NOT_FOUND` (also when the room is not in this session)
+
 ### Live classroom message contract (STOMP)
 
 **Owner:** Leader · **Status:** decided 2026-12-04, written 2026-12-05 (open items 4 and 7)
@@ -2135,7 +2173,7 @@ Codes: `VALIDATION_ERROR`, `SESSION_NOT_ONGOING`, `NOTE_NOT_FOUND`, `NOTE_ALREAD
 
 #### Limits
 
-- The board is not replayed. A client that joins late, refreshes or drops starts with an empty board and sees only the events after it subscribes. Chat sent before that is in API-48 after the session.
+- Topics are not replayed: a client only receives events sent after it subscribes. A client that joins late, refreshes or reconnects loads the current board and chat from API-50, then applies live events on top.
 - The old destinations `/app/session/{sessionId}/chat` and `/topic/session/{sessionId}/chat` are replaced by the room destinations above.
 
 ## Error codes

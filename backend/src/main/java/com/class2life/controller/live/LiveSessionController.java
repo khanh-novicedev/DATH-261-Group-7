@@ -8,6 +8,7 @@ import com.class2life.dto.live.SessionHistoryResponse;
 import com.class2life.dto.live.LiveSessionDetailResponse;
 import com.class2life.dto.live.LiveSessionResponse;
 import com.class2life.dto.live.LiveSessionSummaryResponse;
+import com.class2life.dto.live.RoomStateResponse;
 import com.class2life.dto.live.SessionStatusResponse;
 import com.class2life.dto.live.UpdateSessionStatusRequest;
 import com.class2life.dto.live.WhiteboardSaveResponse;
@@ -67,5 +68,12 @@ public class LiveSessionController {
     @GetMapping("/live-sessions/{sessionId}/history")
     public ApiResponse<SessionHistoryResponse> getSessionHistory(@PathVariable("sessionId") UUID sessionId) {
         return new ApiResponse<>(true, "Session history", liveSessionService.getSessionHistory(sessionId));
+    }
+
+    // Room state: current board + chat of one room, to redraw after a reload or reconnect
+    @GetMapping("/live-sessions/{sessionId}/rooms/{roomId}/state")
+    public ApiResponse<RoomStateResponse> getRoomState(@PathVariable("sessionId") UUID sessionId,
+                                                       @PathVariable("roomId") UUID roomId) {
+        return new ApiResponse<>(true, "Room state", liveSessionService.getRoomState(sessionId, roomId));
     }
 }

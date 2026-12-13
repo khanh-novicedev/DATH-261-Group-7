@@ -86,6 +86,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/live-sessions/*/whiteboard/save").hasAnyRole("ADMIN", "INSTRUCTOR") // API-46; host-only check in the service
                         .requestMatchers(HttpMethod.POST, "/api/live-sessions/*/feedbacks").hasRole("LEARNER") // API-47; took-part check in the service
                         .requestMatchers(HttpMethod.GET, "/api/live-sessions/*/history").authenticated() // API-48; host / own-room rule in the service
+                        .requestMatchers(HttpMethod.GET, "/api/live-sessions/*/rooms/*/state").authenticated() // room state; host / room-participant rule in the service
                         .anyRequest().authenticated())
                 .exceptionHandling(ex -> ex
                         .authenticationEntryPoint(authenticationEntryPoint(objectMapper))
