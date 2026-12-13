@@ -158,7 +158,10 @@ Class2Life/
  
 ## Running everything
  
+First copy `.env.example` to `.env` at the root and fill in the passwords and the JWT secret. `.env` is git-ignored: secrets are never committed. Docker Compose reads it, and so does the backend when you run it from the IDE or with `mvnw`.
+ 
 ```bash
+cp .env.example .env   # then edit .env
 docker compose up --build
 ```
  
@@ -171,7 +174,7 @@ docker compose up --build
 |----------|--------------------------|-----------------------------------------|
 | frontend | http://localhost:5173    | Vite dev server, hot-reloads on save    |
 | backend  | http://localhost:8080    | Spring Boot API                         |
-| postgres | localhost:5432           | DB name/user/pass: `class2life`         |
+| postgres | localhost:5432           | DB name/user: `class2life`, password from `.env` |
 | redis    | localhost:6379           | no auth in dev                          |
  
 ## Verifying it's actually working
@@ -202,7 +205,7 @@ Use `localhost:5432`, **not** `postgres:5432` — the hostname `postgres` only r
  
 - Host: `localhost`
 - Port: `5432`
-- Database/User/Password: `class2life`
+- Database/User: `class2life`; password: `POSTGRES_PASSWORD` from `.env`
 ## Troubleshooting
  
 **"Empty compose file" error**
