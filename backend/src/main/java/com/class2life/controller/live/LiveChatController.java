@@ -46,6 +46,12 @@ public class LiveChatController {
     private final SimpMessagingTemplate simpMessagingTemplate;
     private final WhiteboardNoteStore noteStore;
 
+    // One lock per room (striped: a fixed set, picked by the room id's hash, so memory stays bounded).
+    // A note event's store write and its broadcast run as one step per room, so two concurrent edits
+    // can't interleave: no UPDATE re-creating a note a DELETE just removed, and every client gets
+    // the events in the order they were applied. Valid for a single backend instance.
+    private final Object[] roomLocks = createLocks(64);
+
     /**
      * Client SEND /app/room/{roomId}/chat  {"content": "..."}
      * -> save the message in that room -> push it to /topic/room/{roomId}/chat
@@ -129,34 +135,44 @@ public class LiveChatController {
                 .orElseThrow(() -> new ApiException(ErrorCode.USER_NOT_FOUND));
 
         NoteDto in = request.note();
-        NoteDto out = switch (request.action()) {
-            case CREATE -> {
-                requireNoteFields(in);
-                NoteDto note = new NoteDto(in.id(), in.content(), in.posX(), in.posY(), in.color(), user.getId());
-                if (!noteStore.create(roomId, note)) {
-                    throw new ApiException(ErrorCode.NOTE_ALREADY_EXISTS);
+        synchronized (roomLocks[Math.floorMod(roomId.hashCode(), roomLocks.length)]) {
+            NoteDto out = switch (request.action()) {
+                case CREATE -> {
+                    requireNoteFields(in);
+                    NoteDto note = new NoteDto(in.id(), in.content(), in.posX(), in.posY(), in.color(), user.getId());
+                    if (!noteStore.create(roomId, note)) {
+                        throw new ApiException(ErrorCode.NOTE_ALREADY_EXISTS);
+                    }
+                    yield note;
                 }
-                yield note;
-            }
-            case UPDATE -> {
-                requireNoteFields(in);
-                NoteDto existing = noteStore.find(roomId, in.id())
-                        .orElseThrow(() -> new ApiException(ErrorCode.NOTE_NOT_FOUND));
-                // the author never changes, whoever edits the note
-                NoteDto note = new NoteDto(in.id(), in.content(), in.posX(), in.posY(), in.color(), existing.createdBy());
-                noteStore.put(roomId, note);
-                yield note;
-            }
-            case DELETE -> {
-                if (!noteStore.remove(roomId, in.id())) {
-                    throw new ApiException(ErrorCode.NOTE_NOT_FOUND);
+                case UPDATE -> {
+                    requireNoteFields(in);
+                    NoteDto existing = noteStore.find(roomId, in.id())
+                            .orElseThrow(() -> new ApiException(ErrorCode.NOTE_NOT_FOUND));
+                    // the author never changes, whoever edits the note
+                    NoteDto note = new NoteDto(in.id(), in.content(), in.posX(), in.posY(), in.color(), existing.createdBy());
+                    noteStore.put(roomId, note);
+                    yield note;
                 }
-                yield NoteDto.onlyId(in.id());
-            }
-        };
+                case DELETE -> {
+                    if (!noteStore.remove(roomId, in.id())) {
+                        throw new ApiException(ErrorCode.NOTE_NOT_FOUND);
+                    }
+                    yield NoteDto.onlyId(in.id());
+                }
+            };
 
-        String notesTopic = WebSocketDestinations.SUBSCRIBE_NOTES.replace("{roomId}", roomId.toString());
-        simpMessagingTemplate.convertAndSend(notesTopic, new NoteEventResponse(request.action(), out, user.getId()));
+            String notesTopic = WebSocketDestinations.SUBSCRIBE_NOTES.replace("{roomId}", roomId.toString());
+            simpMessagingTemplate.convertAndSend(notesTopic, new NoteEventResponse(request.action(), out, user.getId()));
+        }
+    }
+
+    private static Object[] createLocks(int count) {
+        Object[] locks = new Object[count];
+        for (int i = 0; i < count; i++) {
+            locks[i] = new Object();
+        }
+        return locks;
     }
 
     // CREATE / UPDATE send the whole note: positions are NOT NULL in whiteboard_notes, content max 500 chars

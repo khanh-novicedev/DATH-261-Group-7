@@ -20,6 +20,8 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
         registry.enableSimpleBroker("/topic", "/queue");
         registry.setApplicationDestinationPrefixes("/app");
         registry.setUserDestinationPrefix("/user");
+        // Deliver to each client in publish order (the outbound channel is a thread pool and could reorder)
+        registry.setPreservePublishOrder(true);
     }
 
     @Override
