@@ -54,6 +54,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/courses/*/enrolment").hasRole("LEARNER") // Enrol in course
                         .requestMatchers(HttpMethod.DELETE, "/api/courses/*/enrolment").hasRole("LEARNER") // API-20 leave course; must sit above the DELETE /api/courses/** rule
                         .requestMatchers(HttpMethod.GET, "/api/courses/*/progress").hasRole("LEARNER") // API-23 own progress; must sit above the GET /api/courses/** rule
+                        .requestMatchers(HttpMethod.PUT, "/api/courses/*/progress/lessons/*").hasRole("LEARNER") // API-22 mark lesson progress; must sit above the PUT /api/courses/** rule
                         .requestMatchers("/api/enrolments", "/api/enrolments/**").hasRole("LEARNER")
 
                         // ---- Course ----
