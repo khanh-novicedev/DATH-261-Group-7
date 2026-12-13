@@ -10,7 +10,7 @@ import type { LiveSession, NoteColor, SessionHistory } from '../types'
 
 const NOTE_COLORS: NoteColor[] = ['yellow', 'blue', 'green', 'pink']
 
-const toNoteColor = (color: string) => NOTE_COLORS.find((c) => c === color) ?? 'yellow'
+export const toNoteColor = (color: string) => NOTE_COLORS.find((c) => c === color) ?? 'yellow'
 
 export function toLiveSession(detail: LiveSessionDetailDto, course: CourseDto | null): LiveSession {
   const lesson = course?.lessons?.find((l) => l.id === detail.lessonId)

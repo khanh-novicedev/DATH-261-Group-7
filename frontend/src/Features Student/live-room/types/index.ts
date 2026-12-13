@@ -19,19 +19,6 @@ export interface RoomMessage {
   sentAt: string
 }
 
-export interface BreakoutRoom {
-  id: UUID
-  name: string
-  sessionId: UUID
-  sessionTitle: string
-  courseTitle: string
-  endsAt: string
-  participants: UserSummary[]
-  columns: string[]
-  notes: WhiteboardNote[]
-  messages: RoomMessage[]
-}
-
 export type LiveSessionStatus = 'SCHEDULED' | 'ONGOING' | 'COMPLETED'
 
 export interface LiveSession {
@@ -44,11 +31,6 @@ export interface LiveSession {
   status: LiveSessionStatus
   myRoomId: UUID | null
 }
-
-export type RoomEvent =
-  | { kind: 'note:add'; note: WhiteboardNote }
-  | { kind: 'note:update'; id: UUID; patch: Partial<WhiteboardNote> }
-  | { kind: 'message:send'; message: RoomMessage }
 
 export interface SessionHistory {
   session: LiveSession

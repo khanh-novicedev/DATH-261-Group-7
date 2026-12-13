@@ -43,7 +43,13 @@ export interface LiveSessionDetailDto {
   scheduledTime: string;
   rooms: LiveRoomDto[];
   myRoomId: UUID | null;
-  websocket: { endpoint: string } | null;
+  websocket: LiveSocketDto | null;
+}
+
+export interface LiveSocketDto {
+  endpoint: string;
+  subscribe: { chat: string; notes: string; status: string; errors: string };
+  send: { chat: string; notes: string; broadcast: string | null };
 }
 
 export interface LiveNoteDto {

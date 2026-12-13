@@ -28,5 +28,5 @@ export function useLiveSession(sessionId: string, courseId: string | null) {
     }
   }, [sessionId])
 
-  return { session: detail ? toLiveSession(detail, course.data ?? null) : null, error }
+  return { session: detail ? toLiveSession(detail, course.data ?? null) : null, detail, error }
 }

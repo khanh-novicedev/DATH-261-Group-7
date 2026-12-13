@@ -1,25 +1,26 @@
-import { useEffect } from 'react'
-import { Clock, Megaphone, Plus, WifiOff } from 'lucide-react'
-import { Avatar, Button } from '@shared/components'
+import { Megaphone, Plus, WifiOff } from 'lucide-react'
+import type { LiveSessionDetailDto } from '@shared/api'
+import { Avatar, Banner, Button } from '@shared/components'
 import { cn } from '@shared/utils'
-import { useCountdown } from '@shared/hooks'
 import { useLiveRoom } from '../hooks/useLiveRoom'
+import type { LiveSession } from '../types'
 import { NOTE_COLORS, noteBg } from './noteColors'
 import { RoomChat } from './RoomChat'
 import { StickyNote } from './StickyNote'
 
 const syncLabel = { synced: 'Synced', syncing: 'Syncing…', offline: 'Offline' } as const
 
-export function BreakoutRoom({ sessionId, onLeave }: { sessionId: string; onLeave: () => void }) {
-  const live = useLiveRoom(sessionId)
-  const timer = useCountdown(live.room?.endsAt)
+interface BreakoutRoomProps {
+  session: LiveSession
+  detail: LiveSessionDetailDto
+  onLeave: () => void
+}
 
-  useEffect(() => {
-    if (timer.ended) onLeave()
-  }, [timer.ended, onLeave])
-
-  if (live.loading || !live.room) return <p className="p-6 text-sm text-slate-500">Joining room…</p>
+export function BreakoutRoom({ session, detail, onLeave }: BreakoutRoomProps) {
+  const live = useLiveRoom(detail)
   const { room } = live
+
+  if (!room || !live.hasSocket) return <Banner tone="danger">Your room or its live connection is missing from this session.</Banner>
 
   return (
     <div className="flex h-screen flex-col bg-slate-100">
@@ -29,19 +30,16 @@ export function BreakoutRoom({ sessionId, onLeave }: { sessionId: string; onLeav
             <span className="h-2 w-2 rounded-full bg-red-500" /> LIVE
           </span>
           <div>
-            <p className="text-sm font-medium">{room.sessionTitle}</p>
+            <p className="text-sm font-medium">{session.title}</p>
             <p className="text-xs text-slate-500">
-              {room.name} · {room.participants.length} members · {room.courseTitle}
+              {[room.name, `${room.participants.length} members`, session.courseTitle].filter(Boolean).join(' · ')}
             </p>
           </div>
         </div>
-        <span className="flex items-center gap-2 rounded-lg bg-white px-3 py-1.5 text-sm font-medium">
-          <Clock className="h-4 w-4" /> {timer.label} left
-        </span>
         <div className="flex items-center gap-4">
           <div className="flex -space-x-2.5">
             {room.participants.map((p) => (
-              <Avatar key={p.id} name={p.fullName} size={32} className="ring-2 ring-white" />
+              <Avatar key={p.userId} name={p.fullName} size={32} className="ring-2 ring-white" />
             ))}
           </div>
           <Button variant="outline" onClick={onLeave}>
@@ -56,6 +54,12 @@ export function BreakoutRoom({ sessionId, onLeave }: { sessionId: string; onLeav
           <span className="font-medium">Connection lost. Reconnecting…</span>
           Your changes are kept on this device and will sync when you are back online
           {live.sync.pending > 0 && ` (${live.sync.pending} pending)`}.
+        </div>
+      )}
+
+      {live.socketError && (
+        <div role="alert" className="border-b border-red-200 bg-red-50 px-6 py-2.5 text-sm text-red-700">
+          {live.socketError}
         </div>
       )}
 
@@ -88,11 +92,6 @@ export function BreakoutRoom({ sessionId, onLeave }: { sessionId: string; onLeav
           </div>
 
           <div className="relative flex-1 overflow-auto rounded-xl border border-slate-200 bg-white">
-            {room.columns.map((col, i) => (
-              <span key={col} className="absolute top-5 text-xs font-medium uppercase text-slate-500" style={{ left: 24 + i * 200 }}>
-                {col}
-              </span>
-            ))}
             {live.notes.map((n) => (
               <StickyNote key={n.id} note={n} onChange={(patch) => live.updateNote(n.id, patch)} />
             ))}
