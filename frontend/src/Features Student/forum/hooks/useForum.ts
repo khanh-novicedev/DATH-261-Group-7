@@ -4,7 +4,7 @@ import { useAuth } from '@shared/context'
 import { createThread, getForumOverview, getThreads } from '../api/forumApi'
 import type { ForumTab, ForumThread } from '../types'
 
-export const PAGE_SIZE = 4
+const PAGE_SIZE = 4
 
 export function useForum(courseId: string) {
   const { user } = useAuth()

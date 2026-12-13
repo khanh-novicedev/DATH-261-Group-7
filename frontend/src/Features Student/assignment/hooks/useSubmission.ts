@@ -4,7 +4,7 @@ import { useAsync } from '@shared/hooks'
 import { getAssignment, submitFile } from '../api/assignmentApi'
 import type { Submission } from '../types'
 
-export const MAX_FILE_BYTES = 50 * 1024 * 1024
+const MAX_FILE_BYTES = 50 * 1024 * 1024
 export const ACCEPTED_TYPES = ['.mp4', '.pdf', '.docx']
 
 export function useSubmission(assignmentId: string, lessonId: string | null) {
