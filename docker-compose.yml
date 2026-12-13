@@ -3,7 +3,7 @@ services:
     image: postgres:18.4
     environment:
       POSTGRES_USER: class2life
-      POSTGRES_PASSWORD: class2life
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: class2life
     ports:
       - "5432:5432"
@@ -26,8 +26,8 @@ services:
       - "9000:9000"
       - "9001:9001"
     environment:
-      MINIO_ROOT_USER: minioadmin
-      MINIO_ROOT_PASSWORD: minioadmin
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
     volumes:
       - miniodata:/data
 
@@ -45,12 +45,13 @@ services:
     environment:
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/class2life
       SPRING_DATASOURCE_USERNAME: class2life
-      SPRING_DATASOURCE_PASSWORD: class2life
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
+      SECURITY_JWT_SECRET: ${SECURITY_JWT_SECRET}
       SPRING_DATA_REDIS_HOST: redis
       SPRING_DATA_REDIS_PORT: 6379
       APP_STORAGE_MINIO_ENDPOINT: http://minio:9000
-      APP_STORAGE_MINIO_ACCESS_KEY: minioadmin
-      APP_STORAGE_MINIO_SECRET_KEY: minioadmin
+      APP_STORAGE_MINIO_ACCESS_KEY: ${MINIO_ROOT_USER}
+      APP_STORAGE_MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
       APP_STORAGE_MINIO_BUCKET: class2life
       APP_STORAGE_MINIO_PUBLIC_BASE_URL: http://localhost:9000
   frontend:
