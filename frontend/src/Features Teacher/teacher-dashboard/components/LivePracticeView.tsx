@@ -4,6 +4,7 @@ import {
   createStompClient,
   errorMessage,
   getLessonLiveSessions,
+  getLiveRoomState,
   getLiveSessionDetail,
   getLiveSessionHistory,
   type LiveNoteDto,
@@ -334,9 +335,78 @@ export function LivePracticeView({
       return;
     }
 
+    let active = true;
+    let buffering = false;
+    let buffer: Array<() => void> = [];
+
+    const handle = (apply: () => void) => {
+      if (buffering) {
+        buffer.push(apply);
+      } else {
+        apply();
+      }
+    };
+
+    const loadAllRoomStates = async () => {
+      if (!active || rooms.length === 0) return;
+      buffering = true;
+      buffer = [];
+      try {
+        const states = await Promise.all(
+          rooms.map((r) => getLiveRoomState(activeSessionId, r.id)),
+        );
+        if (!active) return;
+
+        setRoomNotes((prev) => {
+          const next = { ...prev };
+          for (const st of states) {
+            next[st.roomId] = (st.notes ?? []).map((n) => ({
+              id: n.id,
+              content: n.content ?? "",
+              posX: n.posX ?? 24,
+              posY: n.posY ?? 24,
+              color: resolveNoteColor(n.color),
+              createdBy:
+                participantNameMap.get(n.createdBy ?? "") ?? "Participant",
+            }));
+          }
+          return next;
+        });
+
+        setRoomChats((prev) => {
+          const next = { ...prev };
+          for (const st of states) {
+            next[st.roomId] = (st.messages ?? []).map((msg) => ({
+              id: msg.id,
+              roomId: st.roomId,
+              author: msg.isBroadcast
+                ? `${msg.senderName ?? teacherName} (Broadcast)`
+                : (msg.senderName ??
+                  participantNameMap.get(msg.senderId ?? "") ??
+                  "Participant"),
+              text: msg.content ?? "",
+              time: new Date(msg.sentAt ?? Date.now()).toLocaleTimeString([], {
+                hour: "2-digit",
+                minute: "2-digit",
+              }),
+              isBroadcast: Boolean(msg.isBroadcast),
+            }));
+          }
+          return next;
+        });
+      } catch (err: unknown) {
+        if (active) setSessionError(errorMessage(err));
+      } finally {
+        buffering = false;
+        buffer.forEach((apply) => apply());
+        buffer = [];
+      }
+    };
+
     const client = createStompClient(wsEndpoint, {
       onConnect: () => {
         setWsConnected(true);
+        void loadAllRoomStates();
       },
       onDisconnect: () => {
         setWsConnected(false);
@@ -425,18 +495,20 @@ export function LivePracticeView({
             isBroadcast,
           };
 
-          setRoomChats((prev) => {
-            const list = prev[room.id] ?? [];
-            if (list.some((m) => m.id === formatted.id)) return prev;
-            return { ...prev, [room.id]: [...list, formatted] };
-          });
+          handle(() => {
+            setRoomChats((prev) => {
+              const list = prev[room.id] ?? [];
+              if (list.some((m) => m.id === formatted.id)) return prev;
+              return { ...prev, [room.id]: [...list, formatted] };
+            });
 
-          if (!isBroadcast && activeRoomIdRef.current !== room.id) {
-            setUnreadByRoom((prev) => ({
-              ...prev,
-              [room.id]: (prev[room.id] ?? 0) + 1,
-            }));
-          }
+            if (!isBroadcast && activeRoomIdRef.current !== room.id) {
+              setUnreadByRoom((prev) => ({
+                ...prev,
+                [room.id]: (prev[room.id] ?? 0) + 1,
+              }));
+            }
+          });
         } catch {
           // ignore malformed frame
         }
@@ -454,37 +526,39 @@ export function LivePracticeView({
           const noteId = notePayload?.id;
           if (!noteId) return;
 
-          setRoomNotes((prev) => {
-            const existing = prev[room.id] ?? [];
-            if (evt.action === "DELETE") {
-              return {
-                ...prev,
-                [room.id]: existing.filter((n) => n.id !== noteId),
+          handle(() => {
+            setRoomNotes((prev) => {
+              const existing = prev[room.id] ?? [];
+              if (evt.action === "DELETE") {
+                return {
+                  ...prev,
+                  [room.id]: existing.filter((n) => n.id !== noteId),
+                };
+              }
+
+              const idx = existing.findIndex((n) => n.id === noteId);
+              const authorId = notePayload.createdBy ?? evt.by ?? "";
+              const nextNote: StickyNoteItem = {
+                id: noteId,
+                content: notePayload.content ?? existing[idx]?.content ?? "",
+                posX: notePayload.posX ?? existing[idx]?.posX ?? 24,
+                posY: notePayload.posY ?? existing[idx]?.posY ?? 24,
+                color: resolveNoteColor(
+                  notePayload.color ?? existing[idx]?.color,
+                ),
+                createdBy:
+                  participantNameMap.get(authorId) ??
+                  existing[idx]?.createdBy ??
+                  "Participant",
               };
-            }
 
-            const idx = existing.findIndex((n) => n.id === noteId);
-            const authorId = notePayload.createdBy ?? evt.by ?? "";
-            const nextNote: StickyNoteItem = {
-              id: noteId,
-              content: notePayload.content ?? existing[idx]?.content ?? "",
-              posX: notePayload.posX ?? existing[idx]?.posX ?? 24,
-              posY: notePayload.posY ?? existing[idx]?.posY ?? 24,
-              color: resolveNoteColor(
-                notePayload.color ?? existing[idx]?.color,
-              ),
-              createdBy:
-                participantNameMap.get(authorId) ??
-                existing[idx]?.createdBy ??
-                "Participant",
-            };
-
-            if (idx >= 0) {
-              const updated = [...existing];
-              updated[idx] = nextNote;
-              return { ...prev, [room.id]: updated };
-            }
-            return { ...prev, [room.id]: [...existing, nextNote] };
+              if (idx >= 0) {
+                const updated = [...existing];
+                updated[idx] = nextNote;
+                return { ...prev, [room.id]: updated };
+              }
+              return { ...prev, [room.id]: [...existing, nextNote] };
+            });
           });
         } catch {
           // ignore malformed frame
@@ -495,6 +569,7 @@ export function LivePracticeView({
     client.connect();
 
     return () => {
+      active = false;
       errorSub.unsubscribe();
       statusSub.unsubscribe();
       roomSubs.forEach((s) => s.unsubscribe());
@@ -511,6 +586,58 @@ export function LivePracticeView({
     participantNameMap,
     teacherName,
   ]);
+
+  useEffect(() => {
+    if (!activeSessionId || sessionStatus !== "COMPLETED" || rooms.length === 0)
+      return;
+    let active = true;
+    void Promise.all(rooms.map((r) => getLiveRoomState(activeSessionId, r.id)))
+      .then((states) => {
+        if (!active) return;
+        setRoomNotes((prev) => {
+          const next = { ...prev };
+          for (const st of states) {
+            next[st.roomId] = (st.notes ?? []).map((n) => ({
+              id: n.id,
+              content: n.content ?? "",
+              posX: n.posX ?? 24,
+              posY: n.posY ?? 24,
+              color: resolveNoteColor(n.color),
+              createdBy:
+                participantNameMap.get(n.createdBy ?? "") ?? "Participant",
+            }));
+          }
+          return next;
+        });
+        setRoomChats((prev) => {
+          const next = { ...prev };
+          for (const st of states) {
+            next[st.roomId] = (st.messages ?? []).map((msg) => ({
+              id: msg.id,
+              roomId: st.roomId,
+              author: msg.isBroadcast
+                ? `${msg.senderName ?? teacherName} (Broadcast)`
+                : (msg.senderName ??
+                  participantNameMap.get(msg.senderId ?? "") ??
+                  "Participant"),
+              text: msg.content ?? "",
+              time: new Date(msg.sentAt ?? Date.now()).toLocaleTimeString([], {
+                hour: "2-digit",
+                minute: "2-digit",
+              }),
+              isBroadcast: Boolean(msg.isBroadcast),
+            }));
+          }
+          return next;
+        });
+      })
+      .catch((err: unknown) => {
+        if (active) setSessionError(errorMessage(err));
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeSessionId, sessionStatus, rooms, participantNameMap, teacherName]);
 
   const handleSelectExistingSession = async (sessionId: string) => {
     const selected = lessonSessions.find((s) => s.id === sessionId) ?? null;

@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { createStompClient, type LiveSessionDetailDto, type StompClient } from '@shared/api'
+import {
+  createStompClient,
+  errorMessage,
+  getLiveRoomState,
+  type LiveNoteDto,
+  type LiveRoomStateMessageDto,
+  type LiveSessionDetailDto,
+  type StompClient,
+} from '@shared/api'
 import { useAuth } from '@shared/context'
 import type { UserSummary } from '@shared/types'
 import { toNoteColor } from '../api/liveSessionApi'
@@ -89,10 +97,60 @@ export function useLiveRoom(detail: LiveSessionDetailDto) {
     setPending(queue.current.length)
   }, [])
 
+  const toWhiteboardNote = useCallback(
+    (note: Pick<LiveNoteDto, 'id'> & Partial<LiveNoteDto>): WhiteboardNote => ({
+      id: note.id,
+      content: note.content ?? '',
+      posX: note.posX ?? 0,
+      posY: note.posY ?? 0,
+      color: toNoteColor(note.color ?? ''),
+      createdBy: person(note.createdBy ?? ''),
+    }),
+    [person],
+  )
+
+  const toRoomMessage = useCallback(
+    (event: ChatEvent | LiveRoomStateMessageDto): RoomMessage => ({
+      id: event.id,
+      sender: { id: event.senderId, fullName: event.senderName, role: 'LEARNER' },
+      content: event.content,
+      isBroadcast: event.isBroadcast,
+      sentAt: event.sentAt,
+    }),
+    [],
+  )
+
   useEffect(() => {
-    if (!endpoint || !chatTopic || !notesTopic || !errorQueue) return
+    if (!roomId || !endpoint || !chatTopic || !notesTopic || !errorQueue) return
     let active = true
     let retry: ReturnType<typeof setTimeout> | undefined
+    let buffering = false
+    let buffer: Array<() => void> = []
+
+    const handle = (apply: () => void) => {
+      if (buffering) {
+        buffer.push(apply)
+      } else {
+        apply()
+      }
+    }
+
+    const loadState = async () => {
+      buffering = true
+      buffer = []
+      try {
+        const state = await getLiveRoomState(detail.id, roomId)
+        if (!active) return
+        setNotes(state.notes.map(toWhiteboardNote))
+        setMessages(state.messages.map(toRoomMessage))
+      } catch (err: unknown) {
+        if (active) setSocketError(errorMessage(err))
+      } finally {
+        buffering = false
+        buffer.forEach((apply) => apply())
+        buffer = []
+      }
+    }
 
     const reconnectLater = () => {
       if (!active || retry) return
@@ -107,6 +165,7 @@ export function useLiveRoom(detail: LiveSessionDetailDto) {
         setConnected(true)
         setSocketError(null)
         flush()
+        void loadState()
       },
       onDisconnect: () => {
         setConnected(false)
@@ -121,33 +180,29 @@ export function useLiveRoom(detail: LiveSessionDetailDto) {
     client.subscribe(errorQueue, (body) => setSocketError((JSON.parse(body) as { message: string }).message))
     client.subscribe(chatTopic, (body) => {
       const event = JSON.parse(body) as ChatEvent
-      const message: RoomMessage = {
-        id: event.id,
-        sender: { id: event.senderId, fullName: event.senderName, role: 'LEARNER' },
-        content: event.content,
-        isBroadcast: event.isBroadcast,
-        sentAt: event.sentAt,
-      }
-      setMessages((list) => [...list, message])
+      const message = toRoomMessage(event)
+      handle(() =>
+        setMessages((list) => (list.some((m) => m.id === message.id) ? list : [...list, message])),
+      )
     })
     client.subscribe(notesTopic, (body) => {
       const event = JSON.parse(body) as NoteEvent
       if (event.action === 'DELETE') {
-        setNotes((list) => list.filter((n) => n.id !== event.note.id))
+        handle(() => setNotes((list) => list.filter((n) => n.id !== event.note.id)))
         return
       }
       // Our own edits are already on screen. Applying their echo while a note is
       // being dragged would pull it back to an older position for a moment.
       if (event.by === myId) return
-      const note: WhiteboardNote = {
-        id: event.note.id,
-        content: event.note.content ?? '',
-        posX: event.note.posX ?? 0,
-        posY: event.note.posY ?? 0,
-        color: toNoteColor(event.note.color ?? ''),
-        createdBy: person(event.note.createdBy ?? event.by),
-      }
-      setNotes((list) => (list.some((n) => n.id === note.id) ? list.map((n) => (n.id === note.id ? note : n)) : [...list, note]))
+      const note = toWhiteboardNote({
+        ...event.note,
+        createdBy: event.note.createdBy ?? event.by,
+      })
+      handle(() =>
+        setNotes((list) =>
+          list.some((n) => n.id === note.id) ? list.map((n) => (n.id === note.id ? note : n)) : [...list, note],
+        ),
+      )
     })
 
     clientRef.current = client
@@ -158,7 +213,24 @@ export function useLiveRoom(detail: LiveSessionDetailDto) {
       client.disconnect()
       clientRef.current = null
     }
-  }, [endpoint, chatTopic, notesTopic, errorQueue, myId, flush, person])
+  }, [detail.id, roomId, endpoint, chatTopic, notesTopic, errorQueue, myId, flush, toWhiteboardNote, toRoomMessage])
+
+  useEffect(() => {
+    if (endpoint || !roomId) return
+    let active = true
+    void getLiveRoomState(detail.id, roomId)
+      .then((state) => {
+        if (!active) return
+        setNotes(state.notes.map(toWhiteboardNote))
+        setMessages(state.messages.map(toRoomMessage))
+      })
+      .catch((err: unknown) => {
+        if (active) setSocketError(errorMessage(err))
+      })
+    return () => {
+      active = false
+    }
+  }, [detail.id, roomId, endpoint, toWhiteboardNote, toRoomMessage])
 
   const addNote = () => {
     const note: WhiteboardNote = {

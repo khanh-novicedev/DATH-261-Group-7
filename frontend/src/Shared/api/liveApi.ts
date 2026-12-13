@@ -158,3 +158,30 @@ export async function getSessionFeedbacks(
     createdAt: history.session?.scheduledTime ?? new Date().toISOString(),
   }));
 }
+
+// API-50: GET /api/live-sessions/{sessionId}/rooms/{roomId}/state
+export interface LiveRoomStateMessageDto {
+  id: UUID;
+  roomId: UUID;
+  senderId: UUID;
+  senderName: string;
+  content: string;
+  isBroadcast: boolean;
+  sentAt: string;
+}
+
+export interface LiveRoomStateDto {
+  roomId: UUID;
+  status: SessionStatus;
+  notes: LiveNoteDto[];
+  messages: LiveRoomStateMessageDto[];
+}
+
+export function getLiveRoomState(
+  sessionId: UUID,
+  roomId: UUID,
+): Promise<LiveRoomStateDto> {
+  return unwrap(
+    apiClient.get(`/live-sessions/${sessionId}/rooms/${roomId}/state`),
+  );
+}
