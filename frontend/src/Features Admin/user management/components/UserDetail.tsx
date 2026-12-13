@@ -9,9 +9,9 @@ import {
   UserCheck,
   Loader2,
 } from 'lucide-react';
+import { Avatar } from '@shared/components';
 import { User } from '../types';
 import { StatusBadge } from './StatusBadge';
-import defaultAvatar from '../../../Shared/assets/avatar.png';
 
 interface UserDetailProps {
   user: User;
@@ -65,10 +65,11 @@ export const UserDetail: React.FC<UserDetailProps> = ({
       {/* Profile Header */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 py-2">
         <div className="flex items-center gap-4">
-          <img
-            src={user.avatarUrl || defaultAvatar}
-            alt={user.fullName}
-            className="w-20 h-20 rounded-full object-cover border-2 border-slate-200 shadow-2xs shrink-0"
+          <Avatar
+            name={user.fullName}
+            src={user.avatarUrl}
+            size={80}
+            className="border-2 border-slate-200 shadow-2xs"
           />
           <div>
             <h1 className="text-2xl font-bold text-slate-900 tracking-tight">

@@ -155,24 +155,13 @@ export const useReportManagement = () => {
   }, [reports, filters.search, filters.startDate, filters.endDate]);
 
   const metrics: Metric[] = useMemo(() => {
-    const pendingCount = items.filter((i) => i.status === 'PENDING').length;
-    const resolvedCount = items.filter((i) => i.status === 'RESOLVED').length;
-
     return [
       {
-        title: 'Total Reports',
+        title: 'Current Total Reports',
         value: totalElements || items.length,
       },
-      {
-        title: 'Pending Reports',
-        value: filters.status === 'PENDING' ? totalElements || pendingCount : pendingCount,
-      },
-      {
-        title: 'Resolved / Actioned',
-        value: resolvedCount,
-      },
     ];
-  }, [items, totalElements, filters.status]);
+  }, [items.length, totalElements]);
 
   return {
     reports,

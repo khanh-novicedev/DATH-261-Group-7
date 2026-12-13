@@ -1,5 +1,5 @@
 import React from 'react';
-import { Clock, ShieldAlert, Trash2, XCircle } from 'lucide-react';
+import { CheckCircle2, Clock, ShieldAlert, Trash2 } from 'lucide-react';
 import { ReportItem, ReportStatus, ReportAction } from '../types';
 
 export interface ReportCardProps {
@@ -45,9 +45,9 @@ export const ReportCard: React.FC<ReportCardProps> = ({
         );
       case 'RESOLVED':
         return (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-100 text-slate-600 border border-slate-200">
-            <XCircle className="w-3.5 h-3.5 text-slate-500" />
-              Resolved
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+            Resolved
           </span>
         );
       case 'DISMISSED':

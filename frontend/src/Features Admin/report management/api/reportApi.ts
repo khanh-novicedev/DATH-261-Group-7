@@ -32,14 +32,14 @@ export async function fetchReports(params: GetReportsParams = {}): Promise<Repor
   });
 
   const res = response.data;
-  if (!res || !res.data) 
+  if (!res || !res.data)
     return {
       items: [],
       page: 0,
       size: 0,
       totalElements: 0,
       totalPages: 0,
-    }
+    };
 
   const pageObj = res.data as ReportListInfo;
   const items = Array.isArray(pageObj.items) ? pageObj.items : [];

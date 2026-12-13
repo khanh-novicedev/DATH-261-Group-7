@@ -19,13 +19,11 @@ export const ReportFilters: React.FC<ReportFiltersProps> = ({
   filters,
   onFilterChange,
 }) => {
-  const statusOptions: { label: string; value: 'ALL' | ReportStatus }[] = [
-    { label: 'All Statuses', value: 'ALL' },
-    ...REPORT_STATUSES.map((status) => ({
+  const statusOptions: { label: string; value: ReportStatus }[] =
+    REPORT_STATUSES.map((status) => ({
       label: STATUS_LABELS[status],
       value: status,
-    })),
-  ];
+    }));
 
   return (
     <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
@@ -50,8 +48,7 @@ export const ReportFilters: React.FC<ReportFiltersProps> = ({
           label="Status"
           value={filters.status}
           options={statusOptions}
-          allLabel="All Statuses"
-          onChange={(status) => onFilterChange({ status: status as 'ALL' | ReportStatus })}
+          onChange={(status) => onFilterChange({ status: status as ReportStatus })}
         />
       </div>
     </div>

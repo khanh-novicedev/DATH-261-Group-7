@@ -1,6 +1,5 @@
 import React from 'react';
 import { AlertCircle, Loader2 } from 'lucide-react';
-import { Metrics } from '../shared/components/Metrics';
 import { ReportFilters } from './components/ReportFilters';
 import { useReportManagement } from './hooks/useReportManagement';
 import { ReportCard } from './components/ReportCard';
@@ -47,8 +46,13 @@ export const ReportManagementPage: React.FC = () => {
         </div>
       )}
 
-      {/* Metrics Section */}
-      <Metrics metrics={metrics} />
+      {/* Current Total Reports (subtle summary) */}
+      <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-500">
+        <span>{metrics[0]?.title ?? 'Current Total Reports'}:</span>
+        <span className="font-semibold text-slate-700">
+          {metrics[0]?.value ?? 0}
+        </span>
+      </div>
 
       {/* Filters / Toolbar */}
       <ReportFilters
