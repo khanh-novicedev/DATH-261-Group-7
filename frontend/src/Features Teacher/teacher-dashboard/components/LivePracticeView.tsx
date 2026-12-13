@@ -153,8 +153,8 @@ export function LivePracticeView({
   );
   const [bulkLearnerIdsText, setBulkLearnerIdsText] = useState("");
   const [draftRooms, setDraftRooms] = useState<DraftRoomInput[]>([
-    { id: "draft-1", name: "Nhóm 1", learnerIdsText: "" },
-    { id: "draft-2", name: "Nhóm 2", learnerIdsText: "" },
+    { id: "draft-1", name: "Group 1", learnerIdsText: "" },
+    { id: "draft-2", name: "Group 2", learnerIdsText: "" },
   ]);
   const [createdSession, setCreatedSession] =
     useState<TeacherLiveSessionDto | null>(null);
@@ -356,10 +356,10 @@ export function LivePracticeView({
         };
         const code = errPayload.errorCode ? `[${errPayload.errorCode}] ` : "";
         setSessionError(
-          `${code}${errPayload.message ?? "Thao tác WebSocket thất bại."}`,
+          `${code}${errPayload.message ?? "WebSocket operation failed."}`,
         );
       } catch {
-        setSessionError(body || "Lỗi WebSocket từ máy chủ.");
+        setSessionError(body || "WebSocket error from server.");
       }
     });
 
@@ -535,7 +535,7 @@ export function LivePracticeView({
       ...prev,
       {
         id: `draft-${Date.now()}-${prev.length}`,
-        name: `Nhóm ${prev.length + 1}`,
+        name: `Group ${prev.length + 1}`,
         learnerIdsText: "",
       },
     ]);
@@ -550,13 +550,13 @@ export function LivePracticeView({
   const handleAutoDistributeLearners = () => {
     const { valid, invalid } = parseLearnerUuids(bulkLearnerIdsText);
     if (invalid.length > 0) {
-      setSessionError(`UUID không hợp lệ: ${invalid.join(", ")}`);
+      setSessionError(`Invalid UUIDs: ${invalid.join(", ")}`);
       return;
     }
     const uniqueIds = Array.from(new Set(valid));
     if (uniqueIds.length === 0) {
       setSessionError(
-        "Vui lòng nhập ít nhất 1 Learner UUID hợp lệ để chia đều vào các nhóm.",
+        "Please enter at least 1 valid Learner UUID to distribute evenly across groups.",
       );
       return;
     }
@@ -578,13 +578,13 @@ export function LivePracticeView({
 
     if (!UUID_REGEX.test(lesson.id)) {
       setSessionError(
-        "Bài học chưa có UUID hợp lệ trên server. Vui lòng tải lại khoá học.",
+        "This lesson does not have a valid server UUID yet. Please reload the course.",
       );
       return;
     }
 
     if (!scheduledTime) {
-      setSessionError("Vui lòng chọn thời gian tổ chức buổi live.");
+      setSessionError("Please select a scheduled time for the live session.");
       return;
     }
 
@@ -594,14 +594,14 @@ export function LivePracticeView({
     for (const r of draftRooms) {
       const roomName = r.name.trim();
       if (!roomName) {
-        setSessionError("Tên nhóm không được để trống.");
+        setSessionError("Group name cannot be empty.");
         return;
       }
 
       const { valid, invalid } = parseLearnerUuids(r.learnerIdsText);
       if (invalid.length > 0) {
         setSessionError(
-          `Nhóm "${roomName}" có UUID không hợp lệ: ${invalid.join(", ")}`,
+          `Group "${roomName}" has invalid UUIDs: ${invalid.join(", ")}`,
         );
         return;
       }
@@ -707,7 +707,7 @@ export function LivePracticeView({
 
     if (!stompRef.current?.isConnected()) {
       setSessionError(
-        "WebSocket chưa kết nối. Vui lòng đợi kết nối sẵn sàng trước khi broadcast.",
+        "WebSocket is not connected. Please wait for the connection before broadcasting.",
       );
       return;
     }
@@ -717,7 +717,7 @@ export function LivePracticeView({
       content,
     });
     setBroadcastDraft("");
-    setBroadcastNotice("Đã gửi thông báo broadcast tới tất cả các phòng.");
+    setBroadcastNotice("Broadcast announcement sent to all rooms.");
   };
 
   // Sticky Note STOMP actions (Mục 4)
@@ -726,7 +726,7 @@ export function LivePracticeView({
     const existing = roomNotes[currentRoom.id] ?? [];
     const newNote = {
       id: crypto.randomUUID(),
-      content: "Ý tưởng mới...",
+      content: "New idea...",
       posX: 24 + (existing.length % 3) * 190,
       posY: 24 + Math.floor(existing.length / 3) * 140,
       color: selectedNoteColor,
@@ -771,7 +771,7 @@ export function LivePracticeView({
     if (!content || !currentRoom?.id) return;
 
     if (!stompRef.current?.isConnected()) {
-      setSessionError("WebSocket chưa kết nối. Không thể gửi tin nhắn.");
+      setSessionError("WebSocket is not connected. Cannot send message.");
       return;
     }
 
@@ -823,7 +823,7 @@ export function LivePracticeView({
           </div>
           <h1 className="td-h1">{lesson.title}</h1>
           <p className="td-subtitle">
-            {course.title} · Điều phối Breakout Rooms & Whiteboard
+            {course.title} · Breakout Rooms & Whiteboard Coordinator
           </p>
         </div>
 
@@ -832,7 +832,7 @@ export function LivePracticeView({
           className="td-btn td-btn--outline"
           onClick={onBack}
         >
-          Thoát phòng
+          Leave room
         </button>
       </header>
 
@@ -855,7 +855,7 @@ export function LivePracticeView({
             }}
           >
             <label style={{ display: "grid", gap: 4 }}>
-              <span>Thời gian tổ chức (Scheduled time) *</span>
+              <span>Scheduled time *</span>
               <input
                 type="datetime-local"
                 className="td-lesson-form__input"
@@ -870,7 +870,7 @@ export function LivePracticeView({
               className="td-btn td-btn--outline"
               onClick={handleAddDraftRoom}
             >
-              + Thêm nhóm
+              + Add group
             </button>
 
             <button
@@ -878,7 +878,7 @@ export function LivePracticeView({
               className="td-btn td-btn--primary"
               disabled={isCreatingSession}
             >
-              {isCreatingSession ? "Đang tạo..." : "Tạo buổi live & chia nhóm"}
+              {isCreatingSession ? "Creating..." : "Create live session & assign groups"}
             </button>
 
             <button
@@ -889,7 +889,7 @@ export function LivePracticeView({
                 void loadLessonSessions(activeSessionId || undefined)
               }
             >
-              {isLoadingSessionData ? "Đang đồng bộ..." : "Làm mới"}
+              {isLoadingSessionData ? "Syncing..." : "Refresh"}
             </button>
           </div>
 
@@ -908,14 +908,14 @@ export function LivePracticeView({
               style={{ flex: 1, minWidth: 260 }}
               value={bulkLearnerIdsText}
               onChange={(e) => setBulkLearnerIdsText(e.target.value)}
-              placeholder="Dán danh sách UUID học viên đã ghi danh (cách nhau bởi dấu phẩy / xuống dòng) để chia đều..."
+              placeholder="Paste the list of enrolled student UUIDs (separated by commas or newlines) to distribute them equally..."
             />
             <button
               type="button"
               className="td-btn td-btn--outline"
               onClick={handleAutoDistributeLearners}
             >
-              Chia đều vào {draftRooms.length} nhóm
+              Distribute evenly across {draftRooms.length} groups
             </button>
           </div>
 
@@ -947,7 +947,7 @@ export function LivePracticeView({
                     gap: 8,
                   }}
                 >
-                  <strong style={{ fontSize: 13 }}>Nhóm #{index + 1}</strong>
+                  <strong style={{ fontSize: 13 }}>Group #{index + 1}</strong>
                   {draftRooms.length > 1 && (
                     <button
                       type="button"
@@ -978,7 +978,7 @@ export function LivePracticeView({
                   type="text"
                   className="td-lesson-form__input"
                   value={r.learnerIdsText}
-                  placeholder="Danh sách Learner UUID (cách nhau bởi dấu phẩy) *"
+                  placeholder="Learner UUID List (Separated by comma) *"
                   onChange={(e) =>
                     setDraftRooms((prev) =>
                       prev.map((item) =>
@@ -998,7 +998,7 @@ export function LivePracticeView({
         {lessonSessions.length > 1 && (
           <div style={{ marginTop: 12 }}>
             <label style={{ display: "inline-grid", gap: 4 }}>
-              <span>Các buổi live của bài học ({lessonSessions.length})</span>
+              <span>Lesson live sessions ({lessonSessions.length})</span>
               <select
                 className="td-lesson-form__input"
                 value={activeSessionId}
@@ -1040,8 +1040,8 @@ export function LivePracticeView({
                 className="td-subtitle"
                 style={{ margin: 0, color: "#15803d" }}
               >
-                Session ID: <strong>{createdSession.id}</strong> · Trạng thái:{" "}
-                <strong>{sessionStatus}</strong> · Thời gian:{" "}
+                Session ID: <strong>{createdSession.id}</strong> · Status:{" "}
+                <strong>{sessionStatus}</strong> · Time:{" "}
                 <strong>
                   {new Date(
                     sessionDetail?.scheduledTime ??
@@ -1059,7 +1059,7 @@ export function LivePracticeView({
                     disabled={isUpdatingStatus}
                     onClick={() => void handleChangeSessionStatus("ONGOING")}
                   >
-                    {isUpdatingStatus ? "Đang bắt đầu..." : "Bắt đầu"}
+                    {isUpdatingStatus ? "Starting..." : "Start"}
                   </button>
                 )}
                 {sessionStatus === "ONGOING" && (
@@ -1069,7 +1069,7 @@ export function LivePracticeView({
                     disabled={isUpdatingStatus}
                     onClick={() => void handleChangeSessionStatus("COMPLETED")}
                   >
-                    {isUpdatingStatus ? "Đang kết thúc..." : "Kết thúc"}
+                    {isUpdatingStatus ? "Ending..." : "End"}
                   </button>
                 )}
                 {sessionStatus === "COMPLETED" && (
@@ -1081,8 +1081,8 @@ export function LivePracticeView({
                       onClick={() => void handleManualSaveWhiteboards()}
                     >
                       {isSavingWhiteboards
-                        ? "Đang lưu JSON..."
-                        : "Lưu lại bảng (API-46)"}
+                        ? "Saving JSON..."
+                        : "Save whiteboard (API-46)"}
                     </button>
                     <button
                       type="button"
@@ -1091,8 +1091,8 @@ export function LivePracticeView({
                       onClick={() => void handleLoadHistory()}
                     >
                       {isLoadingHistory
-                        ? "Đang tải lịch sử..."
-                        : "Xem lịch sử & Đánh giá"}
+                        ? "Loading history..."
+                        : "View history & Feedback"}
                     </button>
                   </>
                 )}
@@ -1103,9 +1103,9 @@ export function LivePracticeView({
             {rooms.length > 0 && (
               <div style={{ display: "grid", gap: 8 }}>
                 <strong>
-                  Tất cả Breakout Rooms ({rooms.length}) ·{" "}
-                  {allParticipants.length} học viên — Chọn phòng để xem bảng &
-                  chat riêng:
+                  All Breakout Rooms ({rooms.length}) ·{" "}
+                  {allParticipants.length} learners — Select a room to view its board &
+                  private chat:
                 </strong>
                 <div
                   style={{
@@ -1145,7 +1145,7 @@ export function LivePracticeView({
                         >
                           <strong>{room.name}</strong>
                           <span style={{ fontSize: 12 }}>
-                            {noteCount} notes · {room.participants.length} HV
+                            {noteCount} notes · {room.participants.length} learners
                             {unread > 0 && (
                               <span
                                 style={{
@@ -1167,7 +1167,7 @@ export function LivePracticeView({
                             className="td-subtitle"
                             style={{ margin: "4px 0 0", fontSize: 12 }}
                           >
-                            Chưa có học viên trong phòng
+                            No learners in this room yet
                           </p>
                         ) : (
                           <ul
@@ -1206,14 +1206,14 @@ export function LivePracticeView({
                   style={{ flex: 1, minWidth: 240 }}
                   value={broadcastDraft}
                   onChange={(e) => setBroadcastDraft(e.target.value)}
-                  placeholder="Gửi thông báo broadcast tới tất cả các phòng..."
+                  placeholder="Send a broadcast announcement to all rooms..."
                 />
                 <button
                   type="submit"
                   className="td-btn td-btn--primary"
                   disabled={!broadcastDraft.trim() || !wsConnected}
                 >
-                  Broadcast tới tất cả phòng
+                  Broadcast to all rooms
                 </button>
               </form>
             )}
@@ -1256,7 +1256,7 @@ export function LivePracticeView({
                 }}
               >
                 <strong>
-                  Lịch sử buổi học đã lưu ({sessionHistory.rooms.length} phòng)
+                  Saved session history ({sessionHistory.rooms.length} rooms)
                 </strong>
 
                 {sessionHistory.rooms.map((hr) => (
@@ -1287,11 +1287,11 @@ export function LivePracticeView({
                           className="td-btn td-btn--outline"
                           style={{ padding: "2px 8px", fontSize: 12 }}
                         >
-                          Mở file JSON trên MinIO
+                          Open JSON file on MinIO
                         </a>
                       ) : (
                         <span style={{ fontSize: 12, color: "#64748b" }}>
-                          Chưa có link MinIO JSON
+                          No MinIO JSON link yet
                         </span>
                       )}
                     </div>
@@ -1300,8 +1300,8 @@ export function LivePracticeView({
                       className="td-subtitle"
                       style={{ margin: 0, fontSize: 12 }}
                     >
-                      {hr.notes.length} sticky note · {hr.messages.length} tin
-                      nhắn
+                      {hr.notes.length} sticky note(s) · {hr.messages.length}
+                      message(s)
                     </p>
 
                     {hr.notes.length > 0 && (
@@ -1358,13 +1358,13 @@ export function LivePracticeView({
                 {/* Đánh giá từ học viên (API-47 -> trả về trong API-48 feedbacks) */}
                 <div style={{ display: "grid", gap: 8 }}>
                   <strong>
-                    Đánh giá buổi học từ học viên (
+                    Learner session feedback (
                     {sessionHistory.feedbacks?.length ?? 0})
                   </strong>
                   {!sessionHistory.feedbacks ||
                   sessionHistory.feedbacks.length === 0 ? (
                     <p className="td-subtitle" style={{ margin: 0 }}>
-                      Chưa có học viên nào gửi đánh giá.
+                      No learners have submitted feedback yet.
                     </p>
                   ) : (
                     <ul
@@ -1397,7 +1397,7 @@ export function LivePracticeView({
                               {participantNameMap.get(fb.learnerId) ??
                                 fb.learnerId}
                             </strong>
-                            <span>Đánh giá: {fb.rating}/5 ★</span>
+                            <span>Rating: {fb.rating}/5 ★</span>
                           </div>
                           {fb.comment && (
                             <p style={{ margin: "4px 0 0", fontSize: 13 }}>
@@ -1434,11 +1434,11 @@ export function LivePracticeView({
         <section className="td-live-stage">
           <div className="td-live-stage__topbar">
             <span>
-              Bảng chung ·{" "}
-              <strong>{currentRoom?.name ?? "Chưa chọn phòng"}</strong>
+              Shared board ·{" "}
+              <strong>{currentRoom?.name ?? "No room selected"}</strong>
               {sessionStatus === "COMPLETED" && (
                 <span style={{ marginLeft: 8, fontSize: 12, color: "#64748b" }}>
-                  (Đã khoá)
+                  (Locked)
                 </span>
               )}
             </span>
@@ -1478,7 +1478,7 @@ export function LivePracticeView({
                 style={{ padding: "4px 10px", fontSize: 13 }}
                 onClick={() => setChatOpen((v) => !v)}
               >
-                {chatOpen ? "Ẩn chat" : "Hiện chat"}
+                {chatOpen ? "Hide chat" : "Show chat"}
               </button>
             </div>
           </div>
@@ -1499,8 +1499,8 @@ export function LivePracticeView({
                 style={{ padding: 24, margin: 0, textAlign: "center" }}
               >
                 {sessionStatus !== "ONGOING"
-                  ? "Bảng ghi chú chỉ hoạt động khi buổi học đang diễn ra (ONGOING)."
-                  : `Chưa có sticky note nào trong ${currentRoom?.name ?? "phòng này"}. Bấm "+ Sticky note" để tạo mới.`}
+                  ? "The notes board only functions while a lesson is in progress. (ONGOING)."
+                  : `There are no sticky notes in ${currentRoom?.name ?? "this room"}. Click "+ Sticky note" to create new.`}
               </p>
             ) : (
               activeNotes.map((note) => {
@@ -1660,7 +1660,7 @@ export function LivePracticeView({
             <header className="td-live-chat__header">
               <div>
                 <h2>Chat · {currentRoom?.name ?? "Room"}</h2>
-                <p>Tin nhắn tách biệt chỉ trong phòng này</p>
+                <p>Tin message(s) tách biệt chỉ trong phòng này</p>
               </div>
               <button
                 type="button"
@@ -1674,8 +1674,8 @@ export function LivePracticeView({
 
             <div className="td-live-chat__messages">
               <p className="td-live-chat__notice">
-                Phòng này độc lập hoàn toàn với các phòng khác (chỉ nhận thêm
-                thông báo broadcast từ giảng viên).
+                This room is completely independent from other rooms (it only receives
+                broadcast announcements from the instructor).
               </p>
 
               {activeMessages.map((message) => (
@@ -1703,7 +1703,7 @@ export function LivePracticeView({
 
             <form className="td-live-chat__form" onSubmit={sendMessage}>
               <label className="td-sr-only" htmlFor="td-live-chat-input">
-                Viết tin nhắn
+                Viết tin message(s)
               </label>
               <textarea
                 id="td-live-chat-input"
@@ -1712,8 +1712,8 @@ export function LivePracticeView({
                 onChange={(event) => setDraft(event.target.value)}
                 placeholder={
                   isBoardInteractive
-                    ? `Nhắn tin vào ${currentRoom?.name ?? "phòng"}...`
-                    : "Chỉ gửi được tin nhắn khi buổi học ONGOING..."
+                    ? `Message ${currentRoom?.name ?? "room"}...`
+                    : "Chỉ gửi được tin message(s) khi buổi học ONGOING..."
                 }
                 rows={2}
               />
