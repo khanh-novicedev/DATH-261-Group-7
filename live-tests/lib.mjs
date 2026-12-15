@@ -3,13 +3,17 @@ import WebSocket from 'ws';
 import { execSync, exec } from 'node:child_process';
 import fs from 'node:fs';
 import { performance } from 'node:perf_hooks';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 Object.assign(global, { WebSocket });
 
 export const BASE = 'http://127.0.0.1:8080';
 export const WS_URL = 'ws://127.0.0.1:8080/ws';
-export const REPO_DIR = 'D:\\ClaudeDir\\Class2Life';
-export const SCRATCH_DIR = 'D:\\ClaudeDir\\Class2Life\\live-tests\\results'; fs.mkdirSync(SCRATCH_DIR, { recursive: true });
+// paths relative to this file, so the scripts run wherever the repo is cloned
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+export const REPO_DIR = path.resolve(HERE, '..');
+export const SCRATCH_DIR = path.join(HERE, 'results'); fs.mkdirSync(SCRATCH_DIR, { recursive: true });
 
 export function sleep(ms) {
   return new Promise(r => setTimeout(r, ms));
