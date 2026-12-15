@@ -7,35 +7,33 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.context.SecurityContextHolder;
 
 import com.class2life.dto.interaction.CreateReportRequest;
 import com.class2life.dto.interaction.ReportAction;
 import com.class2life.dto.interaction.ReportEntityType;
 import com.class2life.dto.interaction.ResolveReportRequest;
 import com.class2life.entity.interaction.ReportStatus;
+import com.class2life.entity.course.CourseStatus;
+import com.class2life.entity.interaction.LessonQna;
 import com.class2life.entity.interaction.ReportedContent;
 import com.class2life.entity.user.User;
 import com.class2life.entity.user.UserRole;
 import com.class2life.exception.ApiException;
 import com.class2life.exception.ErrorCode;
-import com.class2life.repository.audit.AdminAuditLogRepository;
-import com.class2life.repository.course.CourseRepository;
+import com.class2life.service.audit.AdminAuditLogService;
+import com.class2life.service.course.CourseService;
 import com.class2life.repository.interaction.LessonQnaRepository;
 import com.class2life.repository.interaction.ReportedContentRepository;
-import com.class2life.repository.user.UserRepository;
+import com.class2life.service.auth.AuthenticatedUserService;
 
 @ExtendWith(MockitoExtension.class)
 class ReportServiceTest {
@@ -47,13 +45,16 @@ class ReportServiceTest {
     private LessonQnaRepository qnaRepository;
 
     @Mock
-    private CourseRepository courseRepository;
+    private AuthenticatedUserService authenticatedUser;
 
     @Mock
-    private UserRepository userRepository;
+    private AdminAuditLogService auditService;
 
     @Mock
-    private AdminAuditLogRepository auditRepository;
+    private CourseService courseService;
+
+    @Mock
+    private LessonQnaService qnaService;
 
     @Mock
     private NotificationService notificationService;
@@ -61,17 +62,12 @@ class ReportServiceTest {
     @InjectMocks
     private ReportService reportService;
 
-    @AfterEach
-    void clearLogin() {
-        SecurityContextHolder.clearContext();
-    }
-
     // Rule: you cannot report the same content again while your first report is still waiting
     @Test
     void create_SameContentAlreadyPending_ThrowsAlreadyReported() {
         User learner = loginAs("learner@class2life.com", UserRole.LEARNER);
         UUID questionId = UUID.randomUUID();
-        when(qnaRepository.existsById(questionId)).thenReturn(true);
+        when(qnaRepository.findById(questionId)).thenReturn(Optional.of(new LessonQna()));
         when(reportRepository.existsByReporterIdAndReportedEntityTypeAndReportedEntityIdAndStatus(
                 learner.getId(), "QNA", questionId, ReportStatus.PENDING)).thenReturn(true);
 
@@ -91,7 +87,7 @@ class ReportServiceTest {
                 UUID.randomUUID(), new ResolveReportRequest(ReportAction.DISMISS, null)));
 
         assertEquals(ErrorCode.FORBIDDEN, ex.getErrorCode());
-        verify(reportRepository, never()).save(any());
+        verify(reportRepository, never()).saveAll(any());
     }
 
     // Rule: deciding on a report also closes other users' waiting reports on the same content,
@@ -102,17 +98,36 @@ class ReportServiceTest {
         UUID questionId = UUID.randomUUID();
         ReportedContent report = pendingReport(questionId);
         ReportedContent otherReport = pendingReport(questionId);
+        when(reportRepository.findTargetId(report.getId())).thenReturn(Optional.of(questionId));
         when(reportRepository.findById(report.getId())).thenReturn(Optional.of(report));
         when(reportRepository.findByReportedEntityTypeAndReportedEntityIdAndStatus("QNA", questionId, ReportStatus.PENDING))
                 .thenReturn(List.of(report, otherReport));
-        when(reportRepository.save(report)).thenReturn(report);
 
         reportService.resolve(report.getId(), new ResolveReportRequest(ReportAction.DISMISS, null));
 
         assertEquals(ReportStatus.DISMISSED, report.getStatus());
         assertEquals(ReportStatus.DISMISSED, otherReport.getStatus());
         assertEquals(admin, otherReport.getResolvedBy());
-        verify(auditRepository).save(any());
+        verify(auditService).writeAuditLog(admin, "RESOLVE_REPORT:DISMISS", "reported_contents", report.getId());
+    }
+
+    @Test
+    void resolve_CourseDeletion_HidesCourseAndAudits() {
+        User admin = loginAs("admin@example.test", UserRole.ADMIN);
+        UUID courseId = UUID.randomUUID();
+        ReportedContent report = pendingReport(courseId);
+        report.setReportedEntityType("COURSE");
+        when(reportRepository.findTargetId(report.getId())).thenReturn(Optional.of(courseId));
+        when(reportRepository.findById(report.getId())).thenReturn(Optional.of(report));
+        when(reportRepository.findByReportedEntityTypeAndReportedEntityIdAndStatus("COURSE", courseId, ReportStatus.PENDING))
+                .thenReturn(List.of(report));
+
+        var result = reportService.resolve(report.getId(), new ResolveReportRequest(ReportAction.DELETE_CONTENT, null));
+        verify(courseService).changeCourseStatus(courseId, CourseStatus.HIDDEN);
+        verify(courseService, never()).deleteCourse(any());
+        verify(auditService).writeAuditLog(admin, "RESOLVE_REPORT:DELETE_CONTENT", "reported_contents", report.getId());
+        assertEquals(ReportStatus.RESOLVED, result.status());
+        assertEquals(admin.getId(), result.resolvedBy());
     }
 
     private User loginAs(String email, UserRole role) {
@@ -120,9 +135,7 @@ class ReportServiceTest {
         user.setId(UUID.randomUUID());
         user.setEmail(email);
         user.setRole(role);
-        SecurityContextHolder.getContext().setAuthentication(
-                new UsernamePasswordAuthenticationToken(email, null, Collections.emptyList()));
-        when(userRepository.findByEmail(email)).thenReturn(Optional.of(user));
+        when(authenticatedUser.requireActive()).thenReturn(user);
         return user;
     }
 

@@ -11,6 +11,7 @@ import static org.mockito.Mockito.when;
 
 import java.time.LocalDateTime;
 import java.util.Optional;
+import java.util.List;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
@@ -20,6 +21,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
 import com.class2life.dto.auth.LoginRequest;
@@ -52,6 +54,9 @@ class AuthServiceTest {
     @Mock
     private StringRedisTemplate redisTemplate;
 
+    @Mock
+    private ValueOperations<String, String> sessions;
+
     @InjectMocks
     private AuthService authService;
 
@@ -60,12 +65,12 @@ class AuthServiceTest {
     void register_Success_StoresHashedPasswordNotPlainText() {
         when(userRepository.findByEmail("new@class2life.com")).thenReturn(Optional.empty());
         when(passwordEncoder.encode("Secret123!")).thenReturn("$2a$10$hashedValue");
-        when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(userRepository.saveAndFlush(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
 
         authService.register(new RegisterRequest("New Learner", "New@Class2Life.com ", "Secret123!", null));
 
         ArgumentCaptor<User> saved = ArgumentCaptor.forClass(User.class);
-        verify(userRepository).save(saved.capture());
+        verify(userRepository).saveAndFlush(saved.capture());
         assertEquals("$2a$10$hashedValue", saved.getValue().getPasswordHash());
         assertNotEquals("Secret123!", saved.getValue().getPasswordHash());
         // email is normalised, and a missing role defaults to LEARNER
@@ -82,7 +87,7 @@ class AuthServiceTest {
                 new RegisterRequest("Someone", "taken@class2life.com", "Secret123!", UserRole.LEARNER)));
 
         assertEquals(ErrorCode.EMAIL_ALREADY_EXISTS, ex.getErrorCode());
-        verify(userRepository, never()).save(any());
+        verify(userRepository, never()).saveAndFlush(any());
     }
 
     // Rule: nobody can register themselves as an administrator
@@ -94,7 +99,7 @@ class AuthServiceTest {
                 new RegisterRequest("Boss", "boss@class2life.com", "Secret123!", UserRole.ADMIN)));
 
         assertEquals(ErrorCode.VALIDATION_ERROR, ex.getErrorCode());
-        verify(userRepository, never()).save(any());
+        verify(userRepository, never()).saveAndFlush(any());
     }
 
     // Rule: a wrong password and an unknown email give exactly the same error,
@@ -107,9 +112,9 @@ class AuthServiceTest {
         when(userRepository.findByEmail("ghost@class2life.com")).thenReturn(Optional.empty());
 
         ApiException wrongPassword = assertThrows(ApiException.class,
-                () -> authService.login(new LoginRequest("learner@class2life.com", "wrong-password")));
+                () -> authService.login(new LoginRequest("learner@class2life.com", "wrong-password"), "browser"));
         ApiException unknownEmail = assertThrows(ApiException.class,
-                () -> authService.login(new LoginRequest("ghost@class2life.com", "whatever")));
+                () -> authService.login(new LoginRequest("ghost@class2life.com", "whatever"), "browser"));
 
         assertEquals(ErrorCode.INVALID_CREDENTIALS, wrongPassword.getErrorCode());
         assertEquals(wrongPassword.getErrorCode(), unknownEmail.getErrorCode());
@@ -124,7 +129,7 @@ class AuthServiceTest {
         when(passwordEncoder.matches("Secret123!", user.getPasswordHash())).thenReturn(true);
 
         ApiException ex = assertThrows(ApiException.class,
-                () -> authService.login(new LoginRequest("suspended@class2life.com", "Secret123!")));
+                () -> authService.login(new LoginRequest("suspended@class2life.com", "Secret123!"), "browser"));
 
         assertEquals(ErrorCode.ACCOUNT_SUSPENDED, ex.getErrorCode());
         verify(jwtService, never()).generateToken(anyString(), any());
@@ -136,13 +141,59 @@ class AuthServiceTest {
         PasswordReset reset = new PasswordReset();
         reset.setUser(user("learner@class2life.com", UserStatus.ACTIVE));
         reset.setExpireAt(LocalDateTime.now().minusMinutes(1));
-        when(passwordResetRepository.findByTokenHashAndUsedAtIsNull(anyString())).thenReturn(Optional.of(reset));
+        when(passwordResetRepository.lockUnusedByTokenHash(anyString())).thenAnswer(inv -> {
+            reset.setTokenHash(inv.getArgument(0));
+            return List.of(reset);
+        });
 
         ApiException ex = assertThrows(ApiException.class,
                 () -> authService.resetPassword("expired-token", "NewSecret123!"));
 
         assertEquals(ErrorCode.INVALID_RESET_TOKEN, ex.getErrorCode());
         verify(userRepository, never()).save(any());
+    }
+
+    @Test
+    void register_MultibytePasswordOverBcryptLimit_IsRejectedBeforeHashing() {
+        var request = new RegisterRequest("Learner", "long@example.test", "ộ".repeat(25), UserRole.LEARNER);
+        ApiException ex = assertThrows(ApiException.class, () -> authService.register(request));
+        assertEquals(ErrorCode.VALIDATION_ERROR, ex.getErrorCode());
+        verify(passwordEncoder, never()).encode(anyString());
+    }
+
+    @Test
+    void logout_RequiresAnAuthenticatedPrincipal() {
+        ApiException ex = assertThrows(ApiException.class, () -> authService.logout("unused", null, null));
+        assertEquals(ErrorCode.UNAUTHORIZED, ex.getErrorCode());
+        verify(redisTemplate, never()).opsForValue();
+    }
+
+    @Test
+    void resetPassword_InvalidatesAllLinksForThisAccount() {
+        User owner = user("reset@example.test", UserStatus.ACTIVE);
+        PasswordReset first = new PasswordReset();
+        PasswordReset second = new PasswordReset();
+        first.setUser(owner);
+        first.setExpireAt(LocalDateTime.now().plusMinutes(5));
+        when(passwordResetRepository.lockUnusedByTokenHash(anyString())).thenAnswer(inv -> {
+            first.setTokenHash(inv.getArgument(0));
+            return List.of(first, second);
+        });
+        when(passwordEncoder.encode("replacement")).thenReturn("encoded");
+        authService.resetPassword("valid-link", "replacement");
+        assertEquals("encoded", owner.getPasswordHash());
+        assertNotEquals(null, first.getUsedAt());
+        assertEquals(first.getUsedAt(), second.getUsedAt());
+    }
+
+    @Test
+    void logout_RejectsMismatchedBrowserAndPreservesSession() {
+        when(redisTemplate.opsForValue()).thenReturn(sessions);
+        when(sessions.get(anyString())).thenReturn("owner@example.test\nversion\ndifferent-proof");
+        ApiException ex = assertThrows(ApiException.class,
+                () -> authService.logout("refresh", null, "another-browser"));
+        assertEquals(ErrorCode.UNAUTHORIZED, ex.getErrorCode());
+        verify(redisTemplate, never()).delete(anyString());
     }
 
     private User user(String email, UserStatus status) {

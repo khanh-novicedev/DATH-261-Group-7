@@ -8,19 +8,16 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import java.util.Collections;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.context.SecurityContextHolder;
 
 import com.class2life.entity.course.Course;
 import com.class2life.entity.course.CourseStatus;
@@ -36,7 +33,7 @@ import com.class2life.repository.course.CourseRepository;
 import com.class2life.repository.course.LessonRepository;
 import com.class2life.repository.enrolment.EnrolmentRepository;
 import com.class2life.repository.enrolment.LessonProgressRepository;
-import com.class2life.repository.user.UserRepository;
+import com.class2life.service.auth.AuthenticatedUserService;
 
 @ExtendWith(MockitoExtension.class)
 class EnrolmentServiceTest {
@@ -54,15 +51,10 @@ class EnrolmentServiceTest {
     private LessonRepository lessonRepository;
 
     @Mock
-    private UserRepository userRepository;
+    private AuthenticatedUserService authenticatedUser;
 
     @InjectMocks
     private EnrolmentService enrolmentService;
-
-    @AfterEach
-    void clearLogin() {
-        SecurityContextHolder.clearContext();
-    }
 
     // Rule: a learner can enrol in a published course, and gets one progress row per lesson
     @Test
@@ -71,13 +63,13 @@ class EnrolmentServiceTest {
         Course course = course(CourseStatus.PUBLISHED);
         when(courseRepository.findById(course.getId())).thenReturn(Optional.of(course));
         when(enrolmentRepository.existsByUserIdAndCourseId(learner.getId(), course.getId())).thenReturn(false);
-        when(enrolmentRepository.save(any(Enrolment.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(enrolmentRepository.saveAndFlush(any(Enrolment.class))).thenAnswer(inv -> inv.getArgument(0));
         when(lessonRepository.findByCourseIdOrderBySequenceNumberAsc(course.getId()))
                 .thenReturn(List.of(lesson(course, 1), lesson(course, 2)));
 
         enrolmentService.enrol(course.getId());
 
-        verify(enrolmentRepository).save(any(Enrolment.class));
+        verify(enrolmentRepository).saveAndFlush(any(Enrolment.class));
         verify(lessonProgressRepository, times(2)).save(any(LessonProgress.class));
     }
 
@@ -91,7 +83,7 @@ class EnrolmentServiceTest {
         ApiException ex = assertThrows(ApiException.class, () -> enrolmentService.enrol(course.getId()));
 
         assertEquals(ErrorCode.COURSE_NOT_PUBLISHED, ex.getErrorCode());
-        verify(enrolmentRepository, never()).save(any());
+        verify(enrolmentRepository, never()).saveAndFlush(any());
     }
 
     // Rule: a learner cannot enrol twice in the same course
@@ -105,7 +97,7 @@ class EnrolmentServiceTest {
         ApiException ex = assertThrows(ApiException.class, () -> enrolmentService.enrol(course.getId()));
 
         assertEquals(ErrorCode.ALREADY_ENROLLED, ex.getErrorCode());
-        verify(enrolmentRepository, never()).save(any());
+        verify(enrolmentRepository, never()).saveAndFlush(any());
     }
 
     // Rule: progress can only be recorded for a lesson of the course the learner is enrolled in
@@ -114,7 +106,7 @@ class EnrolmentServiceTest {
         User learner = loginAs("learner@class2life.com", UserRole.LEARNER);
         Course course = course(CourseStatus.PUBLISHED);
         Lesson foreignLesson = lesson(course(CourseStatus.PUBLISHED), 1);
-        when(enrolmentRepository.findByUserIdAndCourseId(learner.getId(), course.getId()))
+        when(enrolmentRepository.findForUpdateByUserIdAndCourseId(learner.getId(), course.getId()))
                 .thenReturn(Optional.of(enrolment(learner, course)));
         when(lessonRepository.findById(foreignLesson.getId())).thenReturn(Optional.of(foreignLesson));
 
@@ -134,7 +126,7 @@ class EnrolmentServiceTest {
         Lesson first = lesson(course, 1);
         Lesson last = lesson(course, 2);
         Enrolment enrolment = enrolment(learner, course);
-        when(enrolmentRepository.findByUserIdAndCourseId(learner.getId(), course.getId())).thenReturn(Optional.of(enrolment));
+        when(enrolmentRepository.findForUpdateByUserIdAndCourseId(learner.getId(), course.getId())).thenReturn(Optional.of(enrolment));
         when(lessonRepository.findById(last.getId())).thenReturn(Optional.of(last));
         when(lessonProgressRepository.findByEnrolmentIdAndLessonId(enrolment.getId(), last.getId())).thenReturn(Optional.empty());
         when(lessonRepository.findByCourseIdOrderBySequenceNumberAsc(course.getId())).thenReturn(List.of(first, last));
@@ -153,7 +145,7 @@ class EnrolmentServiceTest {
         User learner = loginAs("learner@class2life.com", UserRole.LEARNER);
         Course course = course(CourseStatus.PUBLISHED);
         Enrolment enrolment = enrolment(learner, course);
-        when(enrolmentRepository.findByUserIdAndCourseId(learner.getId(), course.getId())).thenReturn(Optional.of(enrolment));
+        when(enrolmentRepository.findForUpdateByUserIdAndCourseId(learner.getId(), course.getId())).thenReturn(Optional.of(enrolment));
 
         enrolmentService.unenrol(course.getId());
 
@@ -198,14 +190,61 @@ class EnrolmentServiceTest {
         verify(enrolmentRepository, never()).findByCourseIdOrderByUserFullNameAsc(any());
     }
 
+    @Test
+    void updateProgress_VisitingOrRetryingCompletedLesson_PreservesFirstCompletion() {
+        User learner = loginAs("learner@example.test", UserRole.LEARNER);
+        Course course = course(CourseStatus.PUBLISHED);
+        Lesson lesson = lesson(course, 1);
+        Enrolment enrolment = enrolment(learner, course);
+        LessonProgress progress = new LessonProgress();
+        LocalDateTime completedAt = LocalDateTime.now().minusDays(1);
+        progress.setLesson(lesson);
+        progress.setIsCompleted(true);
+        progress.setCompletedAt(completedAt);
+        when(enrolmentRepository.findForUpdateByUserIdAndCourseId(learner.getId(), course.getId()))
+                .thenReturn(Optional.of(enrolment));
+        when(lessonRepository.findById(lesson.getId())).thenReturn(Optional.of(lesson));
+        when(lessonProgressRepository.findByEnrolmentIdAndLessonId(enrolment.getId(), lesson.getId()))
+                .thenReturn(Optional.of(progress));
+        when(lessonRepository.findByCourseIdOrderBySequenceNumberAsc(course.getId())).thenReturn(List.of(lesson));
+        when(lessonProgressRepository.findByEnrolmentId(enrolment.getId())).thenReturn(List.of(progress));
+        when(lessonProgressRepository.countByEnrolmentIdAndIsCompletedTrue(enrolment.getId())).thenReturn(1L);
+
+        for (boolean complete : List.of(false, true)) {
+            var response = enrolmentService.updateProgress(course.getId(), lesson.getId(), complete);
+            assertEquals(completedAt, response.completedAt());
+            assertEquals(lesson.getId(), response.lessonId());
+            assertEquals(CompletionStatus.COMPLETED, response.progress().completionStatus());
+            assertEquals(100, response.progress().progressPercent());
+        }
+    }
+
+    @Test
+    void getProgress_AddedLesson_UsesCurrentSyllabus() {
+        User learner = loginAs("learner@example.test", UserRole.LEARNER);
+        Course course = course(CourseStatus.PUBLISHED);
+        Lesson first = lesson(course, 1);
+        Enrolment enrolled = enrolment(learner, course);
+        enrolled.setCompletionStatus(CompletionStatus.COMPLETED);
+        LessonProgress progress = new LessonProgress();
+        progress.setLesson(first);
+        progress.setIsCompleted(true);
+        when(enrolmentRepository.findByUserIdAndCourseId(learner.getId(), course.getId()))
+                .thenReturn(Optional.of(enrolled));
+        when(lessonRepository.findByCourseIdOrderBySequenceNumberAsc(course.getId()))
+                .thenReturn(List.of(first, lesson(course, 2)));
+        when(lessonProgressRepository.findByEnrolmentId(enrolled.getId())).thenReturn(List.of(progress));
+        var response = enrolmentService.getProgress(course.getId());
+        assertEquals(CompletionStatus.IN_PROGRESS, response.completionStatus());
+        assertEquals(50, response.progressPercent());
+    }
+
     private User loginAs(String email, UserRole role) {
         User user = new User();
         user.setId(UUID.randomUUID());
         user.setEmail(email);
         user.setRole(role);
-        SecurityContextHolder.getContext().setAuthentication(
-                new UsernamePasswordAuthenticationToken(email, null, Collections.emptyList()));
-        when(userRepository.findByEmail(email)).thenReturn(Optional.of(user));
+        when(authenticatedUser.requireActive()).thenReturn(user);
         return user;
     }
 

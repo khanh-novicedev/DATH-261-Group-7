@@ -6,6 +6,7 @@ import com.class2life.dto.enrolment.CourseLearnerResponse;
 import com.class2life.dto.enrolment.CourseMetricsResponse;
 import com.class2life.dto.enrolment.CourseProgressResponse;
 import com.class2life.dto.enrolment.EnrolmentResponse;
+import com.class2life.dto.enrolment.LessonProgressUpdateResponse;
 import com.class2life.dto.enrolment.UpdateLessonProgressRequest;
 import com.class2life.entity.enrolment.CompletionStatus;
 import com.class2life.service.enrolment.EnrolmentService;
@@ -49,7 +50,7 @@ public class EnrolmentController {
 
     // API-22
     @PutMapping("/courses/{courseId}/progress/lessons/{lessonId}")
-    public ApiResponse<CourseProgressResponse> updateProgress(
+    public ApiResponse<LessonProgressUpdateResponse> updateProgress(
             @PathVariable UUID courseId,
             @PathVariable UUID lessonId,
             @Valid @RequestBody UpdateLessonProgressRequest request) {

@@ -8,24 +8,25 @@ import com.class2life.entity.course.Lesson;
 import com.class2life.entity.enrolment.*;
 import com.class2life.entity.user.User;
 import com.class2life.entity.user.UserRole;
-import com.class2life.entity.user.UserStatus;
 import com.class2life.exception.ApiException;
 import com.class2life.exception.ErrorCode;
 import com.class2life.repository.course.CourseRepository;
 import com.class2life.repository.course.LessonRepository;
 import com.class2life.repository.enrolment.EnrolmentRepository;
 import com.class2life.repository.enrolment.LessonProgressRepository;
-import com.class2life.repository.user.UserRepository;
+import com.class2life.service.auth.AuthenticatedUserService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
-import org.springframework.security.core.Authentication;
-import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.sql.SQLException;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.*;
 
 @Service
@@ -35,7 +36,7 @@ public class EnrolmentService {
     private final LessonProgressRepository lessonProgressRepository;
     private final CourseRepository courseRepository;
     private final LessonRepository lessonRepository;
-    private final UserRepository userRepository;
+    private final AuthenticatedUserService authenticatedUser;
 
     @Transactional(readOnly = true)
     public boolean isEnrolled(UUID userId, UUID courseId) {
@@ -44,8 +45,7 @@ public class EnrolmentService {
 
     @Transactional
     public EnrolmentResponse enrol(UUID courseId) {
-        User user = currentUser();
-        if (user.getStatus() == UserStatus.SUSPENDED) throw new ApiException(ErrorCode.ACCOUNT_SUSPENDED, "Account suspended");
+        User user = authenticatedUser.requireActive();
         if (user.getRole() != UserRole.LEARNER) throw new ApiException(ErrorCode.FORBIDDEN, "Only learners can enrol");
         Course course = courseRepository.findById(courseId).orElseThrow(() -> new ApiException(ErrorCode.COURSE_NOT_FOUND));
         if (course.getStatus() != CourseStatus.PUBLISHED) throw new ApiException(ErrorCode.COURSE_NOT_PUBLISHED);
@@ -53,7 +53,13 @@ public class EnrolmentService {
         Enrolment e = new Enrolment();
         e.setUser(user); e.setCourse(course);
         e.setCompletionStatus(CompletionStatus.IN_PROGRESS);
-        e = enrolmentRepository.save(e);
+        try {
+            e = enrolmentRepository.saveAndFlush(e);
+        } catch (DataIntegrityViolationException ex) {
+            if (ex.getMostSpecificCause() instanceof SQLException sql && "23505".equals(sql.getSQLState()))
+                throw new ApiException(ErrorCode.ALREADY_ENROLLED);
+            throw ex;
+        }
         for (Lesson lesson : lessonRepository.findByCourseIdOrderBySequenceNumberAsc(courseId)) {
             LessonProgress p = new LessonProgress(); p.setEnrolment(e); p.setLesson(lesson); p.setIsCompleted(false);
             lessonProgressRepository.save(p);
@@ -63,21 +69,30 @@ public class EnrolmentService {
 
     @Transactional
     public void unenrol(UUID courseId) {
-        User user = currentUser();
-        Enrolment e = enrolmentRepository.findByUserIdAndCourseId(user.getId(), courseId)
+        User user = authenticatedUser.requireActive();
+        Enrolment e = enrolmentRepository.findForUpdateByUserIdAndCourseId(user.getId(), courseId)
                 .orElseThrow(() -> new ApiException(ErrorCode.ENROLMENT_NOT_FOUND));
         lessonProgressRepository.deleteByEnrolmentId(e.getId());
         enrolmentRepository.delete(e);
     }
 
+    // Keep the stored status used by other modules in sync after a syllabus change.
+    // Our own reads compute it immediately, even before this reconciliation runs.
+    @Scheduled(fixedDelay = 60000, initialDelay = 60000)
+    @Transactional
+    public void reconcileCompletion() {
+        enrolmentRepository.reconcileCompletion(CompletionStatus.IN_PROGRESS, false);
+        enrolmentRepository.reconcileCompletion(CompletionStatus.COMPLETED, true);
+    }
+
     // API-21: paged, optional status filter. Counts are batched per page (2 queries), not per row.
     @Transactional(readOnly = true)
     public PageResponse<EnrolmentResponse> myEnrolments(CompletionStatus status, Pageable pageable) {
-        User user = currentUser();
+        User user = authenticatedUser.requireActive();
         Pageable safePageable = PageRequest.of(pageable.getPageNumber(), pageable.getPageSize());
         Page<Enrolment> page = status == null
                 ? enrolmentRepository.findByUserIdOrderByEnrolledAtDesc(user.getId(), safePageable)
-                : enrolmentRepository.findByUserIdAndCompletionStatusOrderByEnrolledAtDesc(user.getId(), status, safePageable);
+                : enrolmentRepository.findByCompletion(user.getId(), status == CompletionStatus.COMPLETED, safePageable);
         if (page.isEmpty()) return PageResponse.of(page.map(e -> toEnrolmentResponse(e)));
 
         List<UUID> courseIds = page.getContent().stream().map(e -> e.getCourse().getId()).distinct().toList();
@@ -97,30 +112,33 @@ public class EnrolmentService {
     }
 
     @Transactional
-    public CourseProgressResponse updateProgress(UUID courseId, UUID lessonId, boolean completed) {
-        User user = currentUser();
-        Enrolment enrolment = enrolmentRepository.findByUserIdAndCourseId(user.getId(), courseId)
+    public LessonProgressUpdateResponse updateProgress(UUID courseId, UUID lessonId, boolean completed) {
+        User user = authenticatedUser.requireActive();
+        Enrolment enrolment = enrolmentRepository.findForUpdateByUserIdAndCourseId(user.getId(), courseId)
                 .orElseThrow(() -> new ApiException(ErrorCode.NOT_ENROLLED));
         Lesson lesson = lessonRepository.findById(lessonId).orElseThrow(() -> new ApiException(ErrorCode.LESSON_NOT_FOUND));
         if (!lesson.getCourse().getId().equals(courseId)) throw new ApiException(ErrorCode.VALIDATION_ERROR, "Lesson does not belong to this course");
         enrolment.setLastPositionLesson(lesson);
         LessonProgress progress = lessonProgressRepository.findByEnrolmentIdAndLessonId(enrolment.getId(), lessonId)
                 .orElseGet(() -> { LessonProgress p = new LessonProgress(); p.setEnrolment(enrolment); p.setLesson(lesson); return p; });
-        progress.setIsCompleted(completed);
-        progress.setCompletedAt(completed ? LocalDateTime.now() : null);
+        // A page view only moves the resume position. Retries keep the original completion time.
+        if (completed && !Boolean.TRUE.equals(progress.getIsCompleted())) {
+            progress.setIsCompleted(true);
+            progress.setCompletedAt(LocalDateTime.now().truncatedTo(ChronoUnit.MICROS));
+        }
         lessonProgressRepository.save(progress);
 
         List<Lesson> lessons = lessonRepository.findByCourseIdOrderBySequenceNumberAsc(courseId);
         long completedCount = lessonProgressRepository.countByEnrolmentIdAndIsCompletedTrue(enrolment.getId());
-        enrolment.setCompletionStatus(!lessons.isEmpty() && completedCount >= lessons.size()
-                ? CompletionStatus.COMPLETED : CompletionStatus.IN_PROGRESS);
+        enrolment.setCompletionStatus(EnrolmentResponse.completionStatus(completedCount, lessons.size()));
         enrolmentRepository.save(enrolment);
-        return progressFor(enrolment, lessons);
+        return new LessonProgressUpdateResponse(progressFor(enrolment, lessons), lessonId,
+                Boolean.TRUE.equals(progress.getIsCompleted()), progress.getCompletedAt());
     }
 
     @Transactional(readOnly = true)
     public CourseProgressResponse getProgress(UUID courseId) {
-        User user = currentUser();
+        User user = authenticatedUser.requireActive();
         Enrolment enrolment = enrolmentRepository.findByUserIdAndCourseId(user.getId(), courseId)
                 .orElseThrow(() -> new ApiException(ErrorCode.ENROLMENT_NOT_FOUND));
         return progressFor(enrolment, lessonRepository.findByCourseIdOrderBySequenceNumberAsc(courseId));
@@ -130,7 +148,7 @@ public class EnrolmentService {
     // counts are batched per page (2 grouped queries), not one enrolment load per course.
     @Transactional(readOnly = true)
     public PageResponse<CourseMetricsResponse> courseMetrics(UUID courseId, Pageable pageable) {
-        User actor = currentUser();
+        User actor = authenticatedUser.requireActive();
         if (actor.getRole() != UserRole.ADMIN && actor.getRole() != UserRole.INSTRUCTOR)
             throw new ApiException(ErrorCode.FORBIDDEN);
         UUID instructorId = actor.getRole() == UserRole.ADMIN ? null : actor.getId();
@@ -147,7 +165,7 @@ public class EnrolmentService {
         Map<UUID, Long> enrolledByCourse = courseIds.isEmpty() ? Map.of()
                 : toCountMap(enrolmentRepository.countByCourseIds(courseIds));
         Map<UUID, Long> completedByCourse = courseIds.isEmpty() ? Map.of()
-                : toCountMap(enrolmentRepository.countByCourseIdsAndStatus(courseIds, CompletionStatus.COMPLETED));
+                : toCountMap(enrolmentRepository.countCompletedByCourseIds(courseIds));
 
         return PageResponse.of(page.map(c -> {
             long enrolled = enrolledByCourse.getOrDefault(c.getId(), 0L);
@@ -161,7 +179,7 @@ public class EnrolmentService {
     // without knowing their IDs. Owner or admin only: other instructors must not see who studies here.
     @Transactional(readOnly = true)
     public List<CourseLearnerResponse> courseLearners(UUID courseId) {
-        User actor = currentUser();
+        User actor = authenticatedUser.requireActive();
         Course course = courseRepository.findById(courseId)
                 .orElseThrow(() -> new ApiException(ErrorCode.COURSE_NOT_FOUND));
         boolean owner = course.getInstructor() != null && course.getInstructor().getId().equals(actor.getId());
@@ -185,7 +203,7 @@ public class EnrolmentService {
         int percent = lessons.isEmpty() ? 0 : (int) (done * 100 / lessons.size());
         Lesson last = e.getLastPositionLesson();
         return new CourseProgressResponse(e.getCourse().getId(), e.getUser().getId(), e.getCourse().getTitle(),
-                e.getCompletionStatus(), done, lessons.size(), percent,
+                EnrolmentResponse.completionStatus(done, lessons.size()), done, lessons.size(), percent,
                 last == null ? null : last.getId(), rows);
     }
 
@@ -193,12 +211,5 @@ public class EnrolmentService {
         long total = lessonRepository.countByCourseId(e.getCourse().getId());
         long done = lessonProgressRepository.countByEnrolmentIdAndIsCompletedTrue(e.getId());
         return EnrolmentResponse.from(e, done, total);
-    }
-
-    private User currentUser() {
-        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        if (auth == null || auth.getName() == null || auth.getName().equals("anonymousUser"))
-            throw new ApiException(ErrorCode.UNAUTHORIZED);
-        return userRepository.findByEmail(auth.getName()).orElseThrow(() -> new ApiException(ErrorCode.USER_NOT_FOUND));
     }
 }

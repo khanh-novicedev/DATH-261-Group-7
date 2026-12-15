@@ -19,6 +19,10 @@ public record EnrolmentResponse(
 ) {
     public record CourseSummary(UUID id, String title, String category) {}
 
+    public static CompletionStatus completionStatus(long completed, long total) {
+        return total > 0 && completed == total ? CompletionStatus.COMPLETED : CompletionStatus.IN_PROGRESS;
+    }
+
     public static EnrolmentResponse from(Enrolment enrolment, long completedLessons, long totalLessons) {
         var course = enrolment.getCourse();
         var lastLesson = enrolment.getLastPositionLesson();
@@ -27,7 +31,7 @@ public record EnrolmentResponse(
                 enrolment.getId(),
                 course.getId(),
                 new CourseSummary(course.getId(), course.getTitle(), course.getCategory()),
-                enrolment.getCompletionStatus(),
+                completionStatus(completedLessons, totalLessons),
                 percent,
                 lastLesson == null ? null : lastLesson.getId(),
                 enrolment.getEnrolledAt(),
